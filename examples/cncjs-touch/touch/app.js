@@ -194,10 +194,38 @@
     if (Date.now() - lastPaint >= 150) paintCoordinates();
     else if (droTimer === null) droTimer = setTimeout(paintCoordinates, 150 - (Date.now() - lastPaint));
   }
+  // Axis A, lot L1: the fourth axis under X, Y and Z in the work position card, when the server
+  // says it is configured (machine.axisA, .cncrc setting touch.axisA.enabled): the work value,
+  // the machine value, the scale note. Display only: no button, no command. Without the key
+  // nothing is created in the page; a key that goes away hides what was shown.
+  var axisRow = null;
+  function axisValue(a, kind, fresh) {
+    var v = fresh && a.state === 'available' ? a[kind] : null;
+    return typeof v === 'number' && isFinite(v) ? v.toFixed(3) + ' °' : '—';
+  }
+  function paintAxisA(machine) {
+    var a = machine && machine.axisA && typeof machine.axisA === 'object' ? machine.axisA : null, card = $('home-work-card'), box = $('home-coords');
+    if (!a) {
+      if (axisRow && !axisRow.node.hidden) { axisRow.node.hidden = true; if (box && box.classList) box.classList.remove('home-coords--a'); }
+      return;
+    }
+    if (!axisRow) {
+      axisRow = {node: document.createElement('p'), work: document.createElement('b'), machine: document.createElement('span'), note: document.createElement('small')};
+      axisRow.node.id = 'home-axis-a'; axisRow.node.className = 't-axis-a'; axisRow.work.className = 't-axis-a-work'; axisRow.machine.className = 't-axis-a-machine'; axisRow.note.className = 't-axis-a-note';
+      [axisRow.work, axisRow.machine, axisRow.note].forEach(function (n) { axisRow.node.appendChild(n); });
+      if (card) card.appendChild(axisRow.node);
+    }
+    if (axisRow.node.hidden) axisRow.node.hidden = false;
+    if (box && box.classList && !box.classList.contains('home-coords--a')) box.classList.add('home-coords--a');
+    setText(axisRow.work, 'A ' + axisValue(a, 'wpos', !!machine.fresh));
+    setText(axisRow.machine, uiLocale.t('Machine') + ' A ' + axisValue(a, 'mpos', !!machine.fresh));
+    setText(axisRow.note, a.scale !== 'qualified' ? uiLocale.t('échelle non vérifiée') : '');
+  }
   if (store) disposers.push(store.subscribe(function (state) {
     if(compact)badge('st-server',state.transportConnected?uiLocale.t('Serveur : suivi connecté'):uiLocale.t('Serveur : suivi indisponible'),state.transportConnected?'ok':'warn');
     if(state.transportConnected)sessionNotice='';
     var machine = state.machine;
+    paintAxisA(machine);
     if (!machine || !machine.fresh) {
       clearCoords();
       badge('st-ctrl', machine ? uiLocale.t('Contrôleur : ')+machine.port : uiLocale.t('Contrôleur : aucun sélectionné'), 'warn');

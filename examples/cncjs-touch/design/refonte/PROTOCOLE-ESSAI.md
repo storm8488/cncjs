@@ -322,3 +322,34 @@ M2
 **Ce que cet essai ne montre pas** : rien sur l'axe A lui-même (aucun mouvement, aucune lecture de la carte). Voir `../axe-a/AXE-A-CONCEPTION.md` § 2 pour la suite.
 
 **Relevé à rendre** : une photo de l'écran 4 · Contrôle en L0-2 et de la fenêtre en L0-4, tout texte coupé ou incompris.
+
+## L1 axe A — Voir la position A (sans mouvement, ajouté le 27 novembre 2026)
+
+Rien de cette fonction ne commande la machine : elle affiche la quatrième valeur des rapports de la carte. **Aucun mouvement dans cet essai.** Détail : `../axe-a/L1-RAPPORT.md`.
+
+**Le réglage.** C'est le coordinateur qui le pose, sur accord de l'opérateur, dans le fichier `.cncrc` du serveur de la tablette, à côté de `motion` :
+
+```json
+"touch": {
+  "motion": { "enabled": true },
+  "axisA": { "enabled": true }
+}
+```
+
+Puis redémarrage du serveur CNCjs (le réglage est lu par le serveur), et **rechargement forcé du kiosque** : la version de cache de la page (`v2v`) n'a pas changé avec ce lot. Pour revenir en arrière : retirer la ligne `axisA`, redémarrer.
+
+| # | Geste | Attendu |
+|---|---|---|
+| L1-1 | **Avant** de poser le réglage : installer le lot, recharger, 5 · Usinage. | Écran comme avant : aucune ligne A. Refaire un pas X, un zéro, un cadrage à vide habituels : rien n'a changé. |
+| L1-2 | Poser le réglage, redémarrer le serveur, recharger. Machine allumée, moteur A branché, au repos. 5 · Usinage. | Dans la carte « Travail », sous X, Y, Z : « A 0.000 ° · Machine A 0.000 ° · échelle non vérifiée ». X, Y, Z sont à leur place, rien ne déborde. |
+| L1-3 | Regarder la ligne pendant dix secondes. | Les valeurs restent affichées (pas de « A — » qui clignote). Si « A — » apparaît par moments : le noter, avec l'état de la machine. |
+| L1-4 | Éteindre la carte (ou débrancher l'USB), attendre cinq secondes. | « A — » (et les valeurs X, Y, Z habituelles d'une machine absente). |
+| L1-5 | Rallumer, reconnecter, **sans** prise d'origine. | La ligne revient avec des valeurs. La valeur pièce peut rester « A — » quelques secondes, le temps que la carte redise son décalage. |
+| L1-6 | Réglages : anglais, puis espagnol. | « scale not checked », « escala sin comprobar » ; rien ne déborde. Revenir au français. |
+| L1-7 | 3 · Zéro pièce, 4 · Contrôle. | Aucun bouton A, aucune flèche A : ces écrans sont inchangés. |
+
+**Ne pas essayer** : déplacer A, même depuis le PC. L'échelle n'est pas qualifiée (`$103=800` : un ordre de 1° ferait tourner de 15 à 30°). Les essais avec mouvement sont T0 à T11 de `../axe-a/AXE-A-CONCEPTION.md`, à part.
+
+**Ce que cet essai ne montre pas** : que la valeur affichée est bien l'angle du mandrin, ni qu'elle est en degrés.
+
+**Relevé à rendre** : une photo de 5 · Usinage en L1-2, ce qui s'est passé en L1-3 et L1-5, tout texte coupé.
