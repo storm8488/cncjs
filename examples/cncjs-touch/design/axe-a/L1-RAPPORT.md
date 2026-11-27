@@ -49,7 +49,12 @@ Aucun bouton, aucune requête : le banc le vérifie.
 
 ## Tests
 
-RESULTATS_A_REMPLIR
+| Suite | Résultat |
+|---|---|
+| `npx jest src/server/services/touch src/server/services/cncengine src/server/api grbl-simulator --coverage=false` | 68 suites, 2022 tests, tous passent. |
+| `node examples/cncjs-touch/verify-project.cjs` | 236 / 236 (dont `test-axis-a-l1.cjs`, ajouté à sa liste). |
+| ESLint sur les fichiers `src/server` touchés | Aucune erreur. |
+| `node examples/cncjs-touch/browser-run.cjs --strict --only e2e,v2` | Voir « Harnais de navigateur ». |
 
 `axis-a-l1.test.js` (32 tests) : lecture de la ligne brute (3, 4, 5, 6 valeurs ; `WCO:` à 4, à 3, abîmé ; position abîmée ; deux champs de position ; champ accessoires `A:` qui n'est pas l'axe) ; le lecteur X Y Z rend ce qu'il rendait ; le réglage vaut `true` ou rien ; les trois états par le vrai service ; 4 → 3 → 4 ; `WCO:` 4 → 3 ; champ abîmé ; péremption ; A qui tourne ; carte en positions pièce (`$10=0`) ; `$13=1` et `$13` non lu ; bannière ; port fermé ; les rejeux.
 
@@ -67,7 +72,7 @@ Premier essai rejeté : A écrit dans le titre de la carte (« TRAVAIL · G54 A 
 
 ## Harnais de navigateur
 
-HARNAIS_A_REMPLIR
+`node examples/cncjs-touch/browser-run.cjs --strict --only e2e,v2` : le harnais sort en échec avec **16 défauts, les mêmes, mot pour mot, que ceux de `../plaque/HARNAIS-CONNU.md`** (et que ceux relevés pour L0). **Aucun défaut nouveau.** Ses bancs n'ont pas le réglage : il prouve que les écrans d'une machine sans axe A n'ont pas bougé, pas que la ligne A est bien placée (cela, ce sont les captures ci-dessus).
 
 ## Écarts avec la conception
 
