@@ -36,7 +36,7 @@ import { createSystemCommands } from './system-command.js';
 // eslint-disable-next-line import/extensions
 import { createWorkOffset } from './work-offset.js';
 // eslint-disable-next-line import/extensions
-import { createProof } from './report-proof.js';
+import { createProof, createAxisA, axisAEnabled } from './report-proof.js';
 
 // Kept exported from here for the existing callers and tests.
 // eslint-disable-next-line import/extensions
@@ -255,6 +255,8 @@ export const createService = (store, config, clock = monotonic, options = {}) =>
 
   // Lot C1 (report-proof.js): what each report carried by itself, and the proofs the moves read.
   const proof = createProof({ clock, conflict });
+  // Axis A, lot L1: the fourth value of the reports, shown only (no guard reads it).
+  const axisA = createAxisA({ clock });
 
   const jobProgress = (c, r) => {
     const j = r.job;
@@ -401,6 +403,9 @@ export const createService = (store, config, clock = monotonic, options = {}) =>
         }
         r.reports += 1;
         proof.status(r, payload);
+        if (axisAEnabled(config)) {
+          axisA.status(r, payload);
+        }
         jobProgress(c, r);
         // The last explicit WCO: and the report that carried it (the block probe's check, C-03).
         if (explicitWco) {
@@ -533,6 +538,7 @@ export const createService = (store, config, clock = monotonic, options = {}) =>
         r.wcoAt = null;
         r.wco = null;
         proof.init(r);
+        r.axisA = null;
         // A Home state seen before the restart says nothing about the new session.
         r.sawHome = false;
         r.startups += 1;
@@ -1714,6 +1720,8 @@ export const createService = (store, config, clock = monotonic, options = {}) =>
       statusAgeMs: age,
       statusObservedAt: r.seen,
       coordinates,
+      // Axis A, lot L1: the key exists only with the .cncrc setting touch.axisA.enabled.
+      ...(axisAEnabled(config) ? { axisA: axisA.view(r, { reportUnits }) } : {}),
       settings,
       fresh: age !== null && age <= MAX_REPORT_AGE_MS,
       name: sender.name || '',

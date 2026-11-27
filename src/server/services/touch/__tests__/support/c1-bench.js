@@ -47,12 +47,16 @@ export const disposeAll = () => {
 // realD2: the real proof of the work offset (work-offset.js); the bench then answers its `$#`.
 // wpos: a board that reports WPos ($10=0).
 export const setup = async ({
-  settings = SETTINGS, at = [-100, -100, -60], wco = [-105, -105, -12], realD2 = false, wpos = false, laser = false, macros = [], fs = '0,0', rest = true, homed = true
+  settings = SETTINGS, at = [-100, -100, -60], wco = [-105, -105, -12], realD2 = false, wpos = false, laser = false, macros = [], fs = '0,0', rest = true, homed = true,
+  // Axis A (lot L1): `a` a fourth value in every position field (a number, or a function called
+  // for each report), `wcoA` a fourth value in every WCO: field, `config` more .cncrc keys.
+  a, wcoA, config: moreConfig = {}
 } = {}) => {
   jest.useFakeTimers();
   const set = { ...settings, ...(wpos ? { 10: 0 } : {}), ...(laser ? { 32: 1 } : {}) };
   const runner = new GrblRunner();
   const ctx = { now: 10000, m: at.slice(), wco: wco.slice(), fs, invalidated: [], history: [], programs: { ...PROGRAMS }, proof: 1, onLine: null, wpos };
+  Object.assign(ctx, { a, wcoA });
   const c = {
     type: 'Grbl',
     options: { port: 'TEST' },
@@ -107,7 +111,7 @@ export const setup = async ({
   const machines = laser ? [{
     id: 'm-0123456789ab', label: 'Atelier', kind: 'laser', signature: signatureOf(Object.fromEntries(Object.keys(set).map((k) => ['$' + k, String(set[k])])), version, version), createdAt: 'x', updatedAt: 'x'
   }] : [];
-  const config = { get: (key) => ({ 'touch.motion.enabled': true, 'touch.machines': machines, events: [], macros }[key]) };
+  const config = { get: (key) => ({ 'touch.motion.enabled': true, 'touch.machines': machines, events: [], macros, ...moreConfig }[key]) };
   const files = {
     readProgram: (name) => Promise.resolve({
       text: ctx.programs[name], fingerprint: sha256(Buffer.from(ctx.programs[name])), size: ctx.programs[name].length, mtimeMs: 1
@@ -131,10 +135,15 @@ export const setup = async ({
     const pos = o.pos === undefined ? ctx.m : o.pos;
     const said = pos && wpos ? pos.map((v, i) => v - ctx.wco[i]) : pos;
     const speed = o.fs === undefined ? ctx.fs : o.fs;
+    // Axis A: `o.a` / `o.wcoA` for this line only, null for a line without the fourth value.
+    const fourth = (own, kept) => {
+      const v = own === undefined ? kept : own;
+      return v === undefined || v === null ? [] : [typeof v === 'function' ? v() : v];
+    };
     return '<' + [state].concat(
-      said ? [(wpos ? 'WPos:' : 'MPos:') + said.map(f3).join(',')] : [],
+      said ? [(wpos ? 'WPos:' : 'MPos:') + said.concat(fourth(o.a, ctx.a)).map(f3).join(',')] : [],
       speed === null ? [] : ['FS:' + speed],
-      o.wco ? ['WCO:' + o.wco.map(f3).join(',')] : []
+      o.wco ? ['WCO:' + o.wco.concat(fourth(o.wcoA, ctx.wcoA)).map(f3).join(',')] : []
     ).join('|') + (o.extra || '') + '>';
   };
   ctx.rep = (state, o) => ctx.say(ctx.line(state, o));

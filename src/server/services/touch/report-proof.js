@@ -200,3 +200,84 @@ export const createProof = ({ clock, conflict }) => {
     init, status, modal, posOf, posYoung, restedSince, positionRefusal, place, moved, spindleRefusal, spindleWatch, spindleHeld
   };
 };
+
+// Axis A, lot L1 (design/axe-a/AXE-A-CONCEPTION.md): the fourth number of a status report, read
+// from the raw line like X, Y and Z above, and kept apart. Nothing above reads what follows, and
+// nothing below changes a proof or a guard: lot L1 only shows the value.
+export const axisAEnabled = (config) => {
+  try {
+    return !!config && config.get('touch.axisA.enabled') === true;
+  } catch (_) {
+    return false;
+  }
+};
+
+const fourthOf = (fields, pattern, group) => {
+  const hit = fields.map((f) => pattern.exec(f)).find(Boolean);
+  const list = hit ? hit[group].split(',') : [];
+  return list.length >= 4 ? Number(list[3]) : null;
+};
+
+// `a`: the fourth number of the whole position field, null without one. `wco`: the fourth number
+// of the whole WCO: field; null when the field is there without a fourth number or is broken;
+// undefined when this report carries no WCO: at all.
+export const readAxisA = (raw) => {
+  const rep = readStatus(raw);
+  const out = { state: rep.state, frame: rep.frame, a: null, wco: undefined };
+  const m = typeof raw === 'string' ? /^<(.+)>$/.exec(raw.trim()) : null;
+  const fields = m ? m[1].split('|').slice(1) : [];
+  if (rep.xyz) {
+    out.a = fourthOf(fields, POSITION, 2);
+  }
+  if (rep.wco) {
+    out.wco = fourthOf(fields, OFFSET, 1);
+  } else if (rep.wcoBroken) {
+    out.wco = null;
+  }
+  return out;
+};
+
+// deps: clock() monotonic ms. The state lives in `r.axisA`, created at the first report read
+// here; the caller drops it (null) when the board restarts.
+export const createAxisA = ({ clock }) => {
+  // Called for every status report, once r.reports counts it, only while the axis is configured.
+  const status = (r, payload) => {
+    const s = r.axisA || (r.axisA = { pos: null, still: 0, wco: null });
+    const rep = readAxisA(payload && payload.raw);
+    if (rep.wco !== undefined) {
+      s.wco = rep.wco;
+    }
+    if (rep.a === null) {
+      // A report without A proves nothing about A: 4 → 3 → 4 values is one report at rest, not two.
+      s.pos = null;
+      s.still = 0;
+      return;
+    }
+    const sign = rep.frame === 'm' ? -1 : 1;
+    const other = s.wco === null ? null : Math.round((rep.a + sign * s.wco) * 1e6) / 1e6;
+    const pos = { report: r.reports, at: clock(), frame: rep.frame, m: rep.frame === 'm' ? rep.a : other, w: rep.frame === 'w' ? rep.a : other };
+    // At rest: the previous report carried A too, in the same frame, and says the same value.
+    const follows = !!s.pos && s.pos.report === r.reports - 1 && s.pos.frame === pos.frame && Math.abs(s.pos[pos.frame] - rep.a) <= REST_TOLERANCE_MM;
+    if (rep.state !== 'Idle') {
+      s.still = 0;
+    } else {
+      s.still = follows ? s.still + 1 : 1;
+    }
+    s.pos = pos;
+  };
+
+  // What the page is told. 'available': the last report carried A itself and is recent, and the
+  // reports are in millimetres ($13=0 read: in inches the board scales every axis it reports).
+  // The scale is never qualified here: lot L1 qualifies nothing.
+  const view = (r, { reportUnits } = {}) => {
+    const s = r.axisA;
+    const at = s && s.pos ? s.pos.at : NaN;
+    const fresh = !!s && !!s.pos && s.pos.report === r.reports && Number.isFinite(at) && clock() >= at && clock() - at <= PROOF_MAX_AGE_MS;
+    if (!fresh || reportUnits !== 'mm') {
+      return { state: 'unknown', scale: 'unqualified' };
+    }
+    return { state: 'available', mpos: s.pos.m, wpos: s.pos.w, wco: s.wco, rested: s.still >= 2, scale: 'unqualified' };
+  };
+
+  return { status, view };
+};
