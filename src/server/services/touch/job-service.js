@@ -282,7 +282,15 @@ export const createService = (store, config, clock = monotonic, options = {}) =>
   const watchAxisAConfig = config && typeof config.on === 'function' && typeof config.removeListener === 'function';
   const axisAConfigChanged = () => {
     const enabled = axisAEnabled(config);
-    records.forEach((r, c) => rotary.configChanged(c, r, axisAConfigValues));
+    records.forEach((r, c) => {
+      if (enabled && r.rotaryWriteGuard) {
+        c.addWriteGuard(r.rotaryWriteGuard);
+      }
+      rotary.configChanged(c, r, axisAConfigValues);
+      if (!enabled && r.rotaryWriteGuard && !rotary.active(r) && !r.aLost) {
+        c.removeWriteGuard(r.rotaryWriteGuard);
+      }
+    });
     if (!enabled || enabled !== axisAConfigured) {
       records.forEach((r) => axisA.drop(r));
     }
@@ -822,7 +830,11 @@ export const createService = (store, config, clock = monotonic, options = {}) =>
           }
           return safe || !watched || !r.aLost;
         };
-        c.addWriteGuard(r.rotaryWriteGuard);
+        // No serial guard on the historical path where A has never been enabled.
+        // Once enabled, retain it if configuration is removed during a watched run.
+        if (axisAEnabled(config)) {
+          c.addWriteGuard(r.rotaryWriteGuard);
+        }
       }
       // A new run of the loaded program (also started from CNCjs on the PC) starts
       // clean: the end, stop, restart and probe of an earlier run do not apply to it.

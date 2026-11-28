@@ -143,6 +143,9 @@ class Sender extends events.EventEmitter {
 
     dataFilter = null;
 
+    // Invalidates in-flight next() calls only when an emission is aborted.
+    emissionGeneration = 0;
+
     // @param {number} [type] Streaming protocol type. 0 for send-response, 1 for character-counting.
     // @param {object} [options] The options object.
     // @param {number} [options.bufferSize] The buffer size used in character-counting streaming protocol. Defaults to 127.
@@ -157,12 +160,13 @@ class Sender extends events.EventEmitter {
       // character-counting
       if (type === SP_TYPE_CHAR_COUNTING) {
         this.sp = new SPCharCounting(options, (sp) => {
+          const generation = this.emissionGeneration;
           if (sp.queue.length > 0) {
             const lineLength = sp.queue.shift();
             sp.dataLength -= lineLength;
           }
 
-          while (!this.state.hold && (this.state.sent < this.state.total)) {
+          while (generation === this.emissionGeneration && !this.state.hold && (this.state.sent < this.state.total)) {
             // Remove leading and trailing whitespace from both ends of a string
             sp.line = sp.line || this.state.lines[this.state.sent].trim();
 
@@ -195,7 +199,8 @@ class Sender extends events.EventEmitter {
       // send-response
       if (type === SP_TYPE_SEND_RESPONSE) {
         this.sp = new SPSendResponse(options, (sp) => {
-          while (!this.state.hold && (this.state.sent < this.state.total)) {
+          const generation = this.emissionGeneration;
+          while (generation === this.emissionGeneration && !this.state.hold && (this.state.sent < this.state.total)) {
             // Remove leading and trailing whitespace from both ends of a string
             let line = this.state.lines[this.state.sent].trim();
 
@@ -338,6 +343,7 @@ class Sender extends events.EventEmitter {
         return false;
       }
 
+      const generation = this.emissionGeneration;
       const now = new Date().getTime();
 
       if (this.state.total > 0 && this.state.sent === 0) {
@@ -349,8 +355,16 @@ class Sender extends events.EventEmitter {
         this.emit('change');
       }
 
+      if (generation !== this.emissionGeneration) {
+        return false;
+      }
+
       if (this.sp) {
         this.sp.process();
+      }
+
+      if (generation !== this.emissionGeneration) {
+        return false;
       }
 
       // Elapsed Time
@@ -372,6 +386,12 @@ class Sender extends events.EventEmitter {
       }
 
       return true;
+    }
+
+    // Interrupt active emissions and discard their accounting after a refused write.
+    abort() {
+      this.emissionGeneration += 1;
+      return this.rewind();
     }
 
     // Rewinds the internal array pointer.

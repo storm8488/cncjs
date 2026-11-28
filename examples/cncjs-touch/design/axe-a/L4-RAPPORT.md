@@ -119,3 +119,41 @@ Les étapes rouges sont distinctes : leurs nombres ne s’additionnent pas comme
 Les huit fichiers serveur sont `lib/grbl-setting-write.js`, `controllers/Grbl/GrblController.js`, `services/touch/{rotary-program,axis-a-program,job-service}.js` et `services/touch/__tests__/axis-a-l4-{separators,loss,console-writes}.test.js`. Le banc `grbl-simulator/__tests__/axis-a-l4-programs.test.js` est également complété.
 
 Traces finales : `output/axis-a-l4-avis17/{jest-final,verify-project-final,eslint-final,l2,l3,l4}.log`. Preuves rouges/vertes : `output/axis-a-l4-avis17/separators-{before,after}.log`, `output/axis-a-l4/avis17/freshness-{red,queue-red,green}.log`, `output/axis-a-l4/logs/avis17-console-{red,controller-red,green,fragments-red,fragments-green,banner-red,banner-green}.log`. Le premier passage `verify-project.log` conserve deux échecs de chargement natif Node dus à une extension `.js` manquante dans les nouveaux imports, corrigée avant le passage final. Les limites matérielles et essais opérateur indiqués plus haut restent inchangés; aucun déploiement n’a eu lieu.
+
+## Après l'avis 18
+
+28 novembre 2026, correction dans l’arbre `feat/axe-A`, à partir de `2fe05826`, sans commit ni opération d’écriture Git. Aucun réseau `192.168.x.x`, aucun contact machine ni déploiement.
+
+### Refus d’écriture et cohérence du Sender
+
+Le listener Grbl traite maintenant explicitement `writeToSerial(...) === false` : arrêt du workflow, puis `sender.abort()`. Cette méthode invalide les émissions déjà en cours par un compteur de génération et rembobine le Sender. La boucle interrompue ne repart plus après le rembobinage réentrant ; `next()` retourne `false` sans modifier les temps de l’arrêt ni annoncer une fin de programme. Un `next()` réentrant ne réautorise pas le passage extérieur annulé. L’ordre historique de comptabilisation et des événements est conservé pour les écritures acceptées.
+
+Après le refus et après un `ok` tardif : **`sent=0`, `received=0`, `queue=[]`, `dataLength=0`, `line=''`**, workflow `idle`, instantané Sender inchangé et aucun octet supplémentaire. Le gestionnaire Grbl d’un `ok` en état `idle` ne relance pas le Sender. Le refus reste sûr même si la garde ne fait que retourner `false`, sans arrêter elle-même le workflow.
+
+### Sans activation A
+
+L’enregistrement de la garde du service est désormais conditionné à `touch.axisA.enabled`. Les configurations initialement absente et `false` n’enregistrent **aucune garde** et conservent l’envoi XYZ, ses compteurs et sa file. Une activation ultérieure sur le même contrôleur installe la garde ; une désactivation sans programme A surveillé ni perte mémorisée la retire. Si une désactivation provoque une perte pendant un programme A, la garde est conservée pour maintenir la protection de l’avis 17. La destruction du service retire sa garde.
+
+### Contre-épreuves avant/après
+
+| Régression | Avant correction | Après correction |
+|---|---|---|
+| Rapport vieilli de 1 001 ms, puis `ok`, vrai service/contrôleur/Sender/parseur et simulateur | **1 échec, 14 réussites** : `sent=10`, `received=0`, 10 lignes fantômes, **116 octets**, `line='G1 A9 F360'`, même état après `ok` tardif | **15/15 tests réussis** ; les six chemins de refus contrôlent aussi compteurs, file, ligne en attente, instantané et absence de nouvelle écriture après `ok` tardif |
+| Configuration A absente ou `false` | **2 échecs**, 38 tests non sélectionnés : une garde enregistrée | **2/2 cas réussis**, avec envoi XYZ, activation/désactivation ultérieure et retrait à la destruction ; inclus dans les **40 tests** de `axis-a-l4-sender.test.js` |
+| Annulation pendant `data` après rembobinage, et `next()` réentrant après annulation pendant `start`, dans les deux protocoles | 4 nouveaux cas ciblés | **7/7 tests Sender**, dont les 4 nouveaux ; aucun événement `end` parasite |
+| Garde refusant une ligne sans autre effet | Nouveau cas contrôleur | Arrêt, compteurs et file vidés, premier bloc accepté conservé dans la trace série ; `ok` tardif sans effet |
+
+Les quatre suites ciblées ont réussi **142/142 tests**. Les attentes historiques n’ont pas été assouplies. **7 tests ont été ajoutés** et les six cas existants du simulateur ont été renforcés.
+
+### Vérification finale
+
+| Commande | Résultat |
+|---|---|
+| `npx.cmd jest src/server/services/touch src/server/services/cncengine src/server/api src/server/controllers src/server/lib grbl-simulator --coverage=false` | **103 suites, 3 402 tests réussis**, aucun échec, 0 snapshot ; sortie 0 |
+| `node examples/cncjs-touch/verify-project.cjs` | **239/239 contrôles réussis** ; sortie 0 |
+| `node examples/cncjs-touch/test-axis-a-l4.cjs` | **516 contrôles réussis**, FR/EN/ES ; sortie 0 |
+| `npx.cmd eslint` sur les **6 fichiers `src/server` touchés** | **0 erreur, 1 avertissement préexistant** `dot-notation` sur `$13` dans `GrblController.js:775` ; sortie 0 |
+
+Fichiers serveur : `lib/Sender.js`, `lib/__tests__/Sender.test.js`, `controllers/Grbl/GrblController.js`, `controllers/Grbl/__tests__/GrblController.test.js`, `services/touch/job-service.js` et `services/touch/__tests__/axis-a-l4-sender.test.js`. Le banc `grbl-simulator/__tests__/axis-a-l4-programs.test.js` et ce rapport sont également complétés.
+
+Traces dans `output/axis-a-l4-avis18/` : `sender-before.log`, `sender-after.log`, `no-a-before.log`, `targeted-after.log`, puis `jest-final.log`, `verify-project-final.log`, `l4-final.log` et `eslint-final.log`. `jest-first-pass.log` conserve le premier passage complet réussi ; le passage final a été relancé après le dernier ajustement de désactivation. Les processus de vérification ont terminé naturellement. Les limites matérielles et essais opérateur décrits plus haut restent applicables.

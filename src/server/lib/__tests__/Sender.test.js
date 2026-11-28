@@ -7,6 +7,86 @@ import Sender, {
 } from '../Sender';
 
 describe('Sender', () => {
+  describe.each([
+    ['send-response', SP_TYPE_SEND_RESPONSE],
+    ['character-counting', SP_TYPE_CHAR_COUNTING]
+  ])('aborted %s emission', (name, type) => {
+    beforeEach(() => {
+      jest.useFakeTimers('modern');
+      jest.setSystemTime(new Date('2026-11-28T10:00:00Z'));
+    });
+
+    afterEach(() => {
+      jest.useRealTimers();
+    });
+
+    test('rewinds a refused line and exits the active next without changing its stopped state', () => {
+      const sender = new Sender(type, { bufferSize: 8 });
+      const written = [];
+      const end = jest.fn();
+      sender.load('abort.nc', 'G1 X1\nG1 X2\nG1 X3');
+      sender.on('data', (line) => written.push(line));
+      sender.on('end', end);
+      expect(sender.next()).toBe(true);
+      expect(written).toEqual(['G1 X1\n']);
+
+      jest.setSystemTime(Date.now() + 1001);
+      expect(sender.ack()).toBe(true);
+      let stopped;
+      sender.once('data', () => {
+        // The write guard stops the workflow synchronously, before returning false.
+        sender.rewind();
+        sender.abort();
+        stopped = sender.toJSON();
+      });
+
+      expect(sender.next()).toBe(false);
+      expect(written).toEqual(['G1 X1\n', 'G1 X2\n']);
+      expect(sender.toJSON()).toEqual(stopped);
+      expect(sender.state).toMatchObject({ sent: 0, received: 0, hold: false });
+      if (type === SP_TYPE_CHAR_COUNTING) {
+        expect(sender.sp.queue).toEqual([]);
+        expect(sender.sp.dataLength).toBe(0);
+        expect(sender.sp.line).toBe('');
+      }
+      expect(end).not.toHaveBeenCalled();
+      expect(sender.ack()).toBe(false);
+      expect(sender.toJSON()).toEqual(stopped);
+
+      // Cancellation belongs to the interrupted passage, not a later explicit start.
+      expect(sender.next()).toBe(true);
+      expect(written).toEqual(['G1 X1\n', 'G1 X2\n', 'G1 X1\n']);
+      expect(sender.state).toMatchObject({ sent: 1, received: 0 });
+    });
+
+    test('a reentrant next cannot revive the aborted outer passage or consume its new queue', () => {
+      const sender = new Sender(type, { bufferSize: 8 });
+      const written = [];
+      const end = jest.fn();
+      sender.load('restart.nc', 'G1 X1\nG1 X2\nG1 X3');
+      sender.on('data', (line) => written.push(line));
+      sender.on('end', end);
+      let restarted;
+      sender.once('start', () => {
+        sender.abort();
+        jest.setSystemTime(Date.now() + 1);
+        expect(sender.next()).toBe(true);
+        restarted = sender.toJSON();
+      });
+
+      expect(sender.next()).toBe(false);
+      expect(written).toEqual(['G1 X1\n']);
+      expect(sender.toJSON()).toEqual(restarted);
+      expect(sender.state).toMatchObject({ sent: 1, received: 0 });
+      if (type === SP_TYPE_CHAR_COUNTING) {
+        expect(sender.sp.queue).toEqual([6]);
+        expect(sender.sp.dataLength).toBe(6);
+        expect(sender.sp.line).toBe('G1 X2');
+      }
+      expect(end).not.toHaveBeenCalled();
+    });
+  });
+
   describe('null streaming protocol', () => {
     test('should create sender with null protocol', () => {
       const sender = new Sender(null);

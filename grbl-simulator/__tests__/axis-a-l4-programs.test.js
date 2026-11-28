@@ -245,6 +245,24 @@ describe('L4 programs through the real controller and simulator', () => {
     expect(written.slice(mark)).not.toContain('~');
     expect(written.slice(mark).some((line) => /^G1/.test(line))).toBe(false);
     expect(c.workflow.state).toBe('idle');
+    const senderState = () => ({
+      sent: c.sender.state.sent,
+      received: c.sender.state.received,
+      queue: [...c.sender.sp.queue],
+      dataLength: c.sender.sp.dataLength,
+      line: c.sender.sp.line
+    });
+    const afterRefusal = senderState();
+    const snapshot = c.sender.toJSON();
+    const afterWrites = written.slice(mark);
+    // No list(), status report or timer may clean up the Sender before the late ok.
+    c.runner.parse('ok');
+    const stopped = { sent: 0, received: 0, queue: [], dataLength: 0, line: '' };
+    expect([afterRefusal, senderState()]).toEqual([stopped, stopped]);
+    expect(c.sender.toJSON()).toEqual(snapshot);
+    expect(c.workflow.state).toBe('idle');
+    expect(written.slice(mark)).toEqual(afterWrites);
+    if (path === 'sender after ok') expect(afterWrites).toEqual(['!']);
     expect(state().axisA.aLost).toBe(true);
   });
 

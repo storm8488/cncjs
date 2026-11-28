@@ -503,6 +503,32 @@ describe('GrblController', () => {
       expect(controller.sender.state.sent).toBe(17);
     });
 
+    test('a write guard refusal stops and empties the sender even without a guard side effect', () => {
+      const { controller, writes } = setup();
+      const end = jest.fn();
+      controller.sender.on('end', end);
+      controller.addWriteGuard((data) => data !== 'G0 Y0\n');
+      controller.sender.load('guard.nc', SHORT_PROGRAM);
+      controller.command('gcode:start');
+
+      const stopped = () => {
+        expect(controller.workflow.state).toBe(WORKFLOW_STATE_IDLE);
+        expect(controller.sender.state.sent).toBe(0);
+        expect(controller.sender.state.received).toBe(0);
+        expect(controller.sender.state.hold).toBe(false);
+        expect(controller.sender.sp.queue).toEqual([]);
+        expect(controller.sender.sp.dataLength).toBe(0);
+        expect(controller.sender.sp.line).toBe('');
+        expect(writes.map(write => write.data)).toEqual(['G0 X0\n']);
+        expect(end).not.toHaveBeenCalled();
+      };
+      stopped();
+      const snapshot = controller.sender.toJSON();
+      controller.runner.parse('ok');
+      stopped();
+      expect(controller.sender.toJSON()).toEqual(snapshot);
+    });
+
     test('gcode:pause writes feed hold and holds off the sender', () => {
       const { controller, writes } = setup();
 

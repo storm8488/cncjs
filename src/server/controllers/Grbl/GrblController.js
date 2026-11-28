@@ -509,7 +509,13 @@ class GrblController {
           return;
         }
 
-        this.writeToSerial(line + '\n');
+        if (this.writeToSerial(line + '\n') === false) {
+          // A guard may already have stopped/rewound the workflow inside the write.
+          // EventEmitter ignores listener return values: also abort the active loop.
+          this.workflow.stop();
+          this.sender.abort();
+          return;
+        }
         log.silly(`> ${line}`);
       });
       this.sender.on('hold', noop);

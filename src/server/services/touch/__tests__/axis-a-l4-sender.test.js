@@ -1,6 +1,7 @@
 /* eslint-env jest */
 import fs from 'fs';
 import path from 'path';
+import { EventEmitter } from 'events';
 import * as gcodeParser from 'gcode-parser';
 import GrblController from '../../../controllers/Grbl/GrblController';
 import { createController } from '../../../controllers/__tests__/helpers/createController';
@@ -9,6 +10,7 @@ import config from '../../configstore';
 import translateExpression from '../../../lib/translate-expression';
 import { parseGrblSentLine } from '../../../lib/grbl-sent-line';
 import { programLines } from '../program-check';
+import { createService } from '../job-service';
 import { CORPUS, corpusFiles, EXTRA } from './support/axis-a-l0-digest';
 import { INDEXING, WRAPPED } from './support/axis-a-l4-cases';
 
@@ -26,6 +28,43 @@ afterEach(() => {
 });
 
 describe('L4 controller replay: shared stripper preserves every historical byte', () => {
+  test.each([undefined, false])('A enabled=%s registers no serial guard and preserves ordinary streaming', (enabled) => {
+    const { controller, writes } = setup();
+    const values = { 'touch.axisA.enabled': enabled };
+    const settings = Object.assign(new EventEmitter(), { get: (key) => values[key] });
+    const service = createService({ get: () => ({ '/dev/null': controller }) }, settings);
+    try {
+      service.list();
+      expect(controller.writeGuards.size).toBe(0);
+      const mark = writes.length;
+      controller.sender.load('xyz.nc', 'G0 X0\nG0 Y0\nM30');
+      controller.command('gcode:start');
+      for (let i = 0; i < 3; i++) {
+        controller.runner.parse('ok');
+      }
+      expect(writes.slice(mark).map(write => write.data)).toEqual(['G0 X0\n', 'G0 Y0\n', 'M30\n']);
+      expect(controller.sender.state.sent).toBe(3);
+      expect(controller.sender.state.received).toBe(3);
+      expect(controller.sender.sp.queue).toEqual([]);
+      expect(controller.sender.sp.dataLength).toBe(0);
+      expect(controller.writeGuards.size).toBe(0);
+
+      // Enabling A on an already observed controller must still install its guard.
+      values['touch.axisA.enabled'] = true;
+      settings.emit('change');
+      expect(controller.writeGuards.size).toBe(1);
+      values['touch.axisA.enabled'] = enabled;
+      settings.emit('change');
+      expect(controller.writeGuards.size).toBe(0);
+      values['touch.axisA.enabled'] = true;
+      settings.emit('change');
+      expect(controller.writeGuards.size).toBe(1);
+    } finally {
+      service.dispose();
+    }
+    expect(controller.writeGuards.size).toBe(0);
+  });
+
   const files = corpusFiles().map((name) => [name, fs.readFileSync(path.join(CORPUS, name), 'utf8')])
     .concat(Object.keys(EXTRA).map((name) => [name, EXTRA[name].join('\n')]))
     .concat([
