@@ -289,20 +289,20 @@ export const createAxisA = ({ clock }) => {
     s.pos = pos;
   };
 
-  // A reset was asked for: nothing known of A is shown from now on.
+  // A reset or a configuration transition: nothing known of A is kept.
   const drop = (r) => {
     r.axisA = null;
   };
 
   // What the page is told. 'available': the last report carried A itself, is recent, was read
-  // under $13=0 and $13 still reads 0 now. The scale is never qualified here: lot L1 qualifies
-  // nothing.
-  const view = (r, { reportUnits } = {}) => {
+  // under $13=0, $13 still reads 0 now and no reset is awaiting its banner. The scale is never
+  // qualified here: lot L1 qualifies nothing.
+  const view = (r, { reportUnits, held = false } = {}) => {
     const s = r.axisA;
     const at = s && s.pos ? s.pos.at : NaN;
     const fresh = !!s && !!s.pos && s.seen === r.reports && s.pos.report === r.reports &&
       Number.isFinite(at) && clock() >= at && clock() - at <= PROOF_MAX_AGE_MS;
-    if (!fresh || s.units !== 'mm' || reportUnits !== 'mm') {
+    if (held || !fresh || s.units !== 'mm' || reportUnits !== 'mm') {
       return { state: 'unknown', scale: 'unqualified' };
     }
     return { state: 'available', mpos: s.pos.m, wpos: s.pos.w, wco: s.wco, rested: s.still >= 2, scale: 'unqualified' };

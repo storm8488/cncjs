@@ -111,7 +111,8 @@ export const setup = async ({
   const machines = laser ? [{
     id: 'm-0123456789ab', label: 'Atelier', kind: 'laser', signature: signatureOf(Object.fromEntries(Object.keys(set).map((k) => ['$' + k, String(set[k])])), version, version), createdAt: 'x', updatedAt: 'x'
   }] : [];
-  const config = { get: (key) => ({ 'touch.motion.enabled': true, 'touch.machines': machines, events: [], macros, ...moreConfig }[key]) };
+  const config = Object.assign(new EventEmitter(), { get: (key) => ({ 'touch.motion.enabled': true, 'touch.machines': machines, events: [], macros, ...moreConfig }[key]) });
+  ctx.config = config;
   const files = {
     readProgram: (name) => Promise.resolve({
       text: ctx.programs[name], fingerprint: sha256(Buffer.from(ctx.programs[name])), size: ctx.programs[name].length, mtimeMs: 1

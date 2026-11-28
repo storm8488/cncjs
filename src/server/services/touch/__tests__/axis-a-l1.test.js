@@ -97,6 +97,14 @@ describe('lot L1: the fourth number of a raw status line', () => {
     tracker.status(r, { raw }, { units: 'mm' });
     expect(tracker.view(r, { reportUnits: 'mm' })).toMatchObject({ mpos: 30, wpos: null, wco: null, rested: false });
   });
+
+  test('publication checks the reset lock even without a report since the lock was set', () => {
+    const tracker = createAxisA({ clock: () => 1000 });
+    const r = { reports: 1 };
+    tracker.status(r, { raw: '<Idle|MPos:1,2,3,30|FS:0,0|WCO:0,0,0,10>' }, { units: 'mm' });
+    expect(tracker.view(r, { reportUnits: 'mm' })).toMatchObject({ state: 'available', mpos: 30, wpos: 20 });
+    expect(tracker.view(r, { reportUnits: 'mm', held: true })).toEqual(UNKNOWN);
+  });
 });
 
 describe('lot L1: the three states, through the real parser and the real service', () => {

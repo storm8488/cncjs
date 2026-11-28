@@ -257,22 +257,31 @@ export const createService = (store, config, clock = monotonic, options = {}) =>
   const proof = createProof({ clock, conflict });
   // Axis A, lot L1: the fourth value of the reports, shown only (no guard reads it).
   const axisA = createAxisA({ clock });
+  // A known config change must be observed even with no report or snapshot in between.
+  // Keep the previous activation separately: configstore reloads before emitting `change`.
+  let axisAConfigured = axisAEnabled(config);
+  const watchAxisAConfig = config && typeof config.on === 'function' && typeof config.removeListener === 'function';
+  const axisAConfigChanged = () => {
+    const enabled = axisAEnabled(config);
+    if (!enabled || enabled !== axisAConfigured) {
+      records.forEach((r) => axisA.drop(r));
+    }
+    axisAConfigured = enabled;
+  };
   // Only $13 actually received in this session, never GrblRunner's cache across a banner.
   // Observe this even while display is disabled, so enabling it needs no extra board query.
   const axisAUnits = new WeakMap();
   const axisAResetAt = new WeakMap();
   // A reset this service asks for (0x18): what is known of A is dropped at once and stays unknown
   // until the banner of the restart (r.startups then moves on). Called just before the reset is
-  // written; no command, timer or published state changes without the display setting. The
+  // written; only private display state changes here, with no command or timer added. The
   // private session marker also covers enabling A between a reset request and its banner.
   const resetAsked = (c) => {
     const r = records.get(c);
     if (r) {
       axisAUnits.delete(r);
       axisAResetAt.set(r, r.startups);
-      if (axisAEnabled(config)) {
-        axisA.drop(r);
-      }
+      axisA.drop(r);
     }
   };
 
@@ -1759,7 +1768,7 @@ export const createService = (store, config, clock = monotonic, options = {}) =>
       statusObservedAt: r.seen,
       coordinates,
       // Axis A, lot L1: the key exists only with the .cncrc setting touch.axisA.enabled.
-      ...(axisAEnabled(config) ? { axisA: axisA.view(r, { reportUnits }) } : {}),
+      ...(axisAEnabled(config) ? { axisA: axisA.view(r, { reportUnits, held: axisAResetAt.get(r) === r.startups }) } : {}),
       settings,
       fresh: age !== null && age <= MAX_REPORT_AGE_MS,
       name: sender.name || '',
@@ -3096,6 +3105,9 @@ export const createService = (store, config, clock = monotonic, options = {}) =>
 
   const dispose = () => {
     disposed = true;
+    if (watchAxisAConfig) {
+      config.removeListener('change', axisAConfigChanged);
+    }
     listeners.clear();
     transports.clear();
     transportActors.clear();
@@ -3106,6 +3118,10 @@ export const createService = (store, config, clock = monotonic, options = {}) =>
     motion.dispose();
     probeInput.dispose();
   };
+
+  if (watchAxisAConfig) {
+    config.on('change', axisAConfigChanged);
+  }
 
   return {
     action,

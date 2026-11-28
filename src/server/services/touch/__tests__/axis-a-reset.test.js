@@ -58,6 +58,26 @@ const run = async (enabled, act) => {
 };
 
 describe('lot L1: reset notification is synchronous and adds no board write or delay', () => {
+  test('setting removed after Hold:0 and restored after reset, without a report or publication: old A never returns', async () => {
+    const config = { ...ON };
+    const ctx = await setup({ config, a: 30, wcoA: 10 });
+    expect(ctx.state().axisA).toMatchObject({ state: 'available', mpos: 30, wpos: 20 });
+    ctx.rep('Hold:0');
+    // No config event either: reset must discard A even before a change is observed.
+    delete config['touch.axisA.enabled'];
+    const before = ctx.now;
+    await ctx.req('stop');
+    expect(ctx.now).toBe(before);
+    expect(ctx.c.written).toEqual([RESET]);
+    config['touch.axisA.enabled'] = true;
+    expect(ctx.state().axisA).toEqual(UNKNOWN);
+    // Even a late $13 reply cannot release the reset lock before the banner.
+    ctx.say('$13=0');
+    expect(ctx.state().axisA).toEqual(UNKNOWN);
+    ctx.rep('Idle', { wco: ctx.wco });
+    expect(ctx.state().axisA).toEqual(UNKNOWN);
+  });
+
   test.each([
     ['homing interruption', 'Home', 'idle'],
     ['door open, idle workflow', 'Door:0', 'idle'],

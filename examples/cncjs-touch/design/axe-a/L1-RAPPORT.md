@@ -94,9 +94,9 @@ Premier essai rejeté : A écrit dans le titre de la carte (« TRAVAIL · G54 A 
 
 ## Après les relectures du code
 
-Corrections commencées par l'auteur précédent, puis **terminées le 28 novembre 2026 par Astra (gpt-6-astra)**. Le [sixième avis](AXE-A-AVIS-ASTRA-6.md) est recopié intégralement, avec un titre et des liens relatifs ; son verdict historique « à revoir » est conservé. Les résultats ci-dessous concernent les modifications non commitées, sans installation.
+Corrections commencées par l'auteur précédent, puis reprises le 28 novembre 2026 par Astra. Le [sixième avis](AXE-A-AVIS-ASTRA-6.md), puis le [septième avis sur `d95d801a`](AXE-A-AVIS-ASTRA-7.md), sont recopiés intégralement, avec un titre et des liens relatifs ; leurs verdicts historiques « à revoir » sont conservés. Le septième avis a confirmé deux défauts d'invalidation malgré les tests précédents. Les corrections qui y répondent sont décrites ci-dessous ; cette reprise reste non commitée et sans installation.
 
-### Fait
+### Après le sixième avis
 
 - **Unité et séance de A** : le service observe les réponses `$13` du vrai parseur. Le cache de réglages conservé par GrblRunner après une bannière ne suffit plus. Changement d'unité, unité inconnue, bannière ou reset demandé invalident position, décalage et repos. Un aller-retour `$13=0 → 1/inconnu → 0`, même sans rapport ou publication intermédiaire, ne fait pas réapparaître les anciennes valeurs.
 - **Après confirmation de `$13=0`** : nouveau rapport A obligatoire ; l'autre repère attend un nouveau WCO.A, dans ce rapport ou après. Un WCO reçu avant le premier A ne suffit pas. Le rejeu demandé donne bien : pouces → inconnu ; `$13=0` seul → inconnu ; A=25,4 sans WCO → machine=25,4, pièce inconnue, jamais 24,9.
@@ -107,7 +107,7 @@ Corrections commencées par l'auteur précédent, puis **terminées le 28 novemb
 - **V2 1366 × 911** : le banc résout la cascade réelle, où `responsive.css` avec `#screen-home` impose déjà `overflow:auto` à `.job-metrics`. Budget disponible : **663 px** ; socle avec A **560,4 px** en travail/pause, **629,2 px** avec deux raisons d'alarme d'une ligne. Les messages plus longs défilent ; la carte A a une hauteur automatique et un débordement visible. Calcul et limites détaillés dans [le protocole, section L1 axe A](../refonte/PROTOCOLE-ESSAI.md).
 - **Installation et essai** : protocole corrigé pour le réglage relu à chaud dans les deux sens, sans redémarrage serveur. Rechargement forcé du kiosque à l'installation, car le cache `v2v` reste inchangé.
 
-### Vérifications de cette reprise
+### Vérifications après le sixième avis (historiques)
 
 | Vérification | Résultat |
 |---|---|
@@ -119,8 +119,35 @@ Corrections commencées par l'auteur précédent, puis **terminées le 28 novemb
 
 Sous PowerShell, `npx.ps1` est bloqué par la stratégie locale : commandes exécutées avec **`npx.cmd`**, sans modifier cette stratégie. Les messages Node sur `localStorage` et les journaux d'erreurs volontairement simulées n'ont pas empêché la réussite de Jest.
 
+### Corrections après le septième avis
+
+- **Reset pendant la désactivation** : `resetAsked` efface désormais le suivi A inconditionnellement, même si `touch.axisA.enabled` n'est plus vrai. La publication `view` vérifie aussi le verrou de reset. Le rejeu vise A=30 et WCO.A=10, `Hold:0`, retrait du réglage sans rapport ni publication, arrêt avec l'octet `0x18`, puis réactivation avant toute bannière : l'ancien couple machine=30 / pièce=20 ne doit jamais redevenir disponible.
+- **Deux changements de configuration sans rapport intermédiaire** : le service s'abonne au `change` déjà émis par le configstore. Il invalide le suivi A de tous ses enregistrements si `touch.axisA.enabled` n'est pas strictement `true`, ou si cette activation a changé ; une modification annexe de configuration alors que l'activation reste vraie préserve le suivi. L'abonnement est retiré à la destruction du service, sans retirer les autres abonnements. Ce choix observe la désactivation dès qu'elle est connue, sans attendre un rapport, une publication ni un délai de péremption. Le rejeu couvre désactivation, six secondes sans rapport ni publication, réactivation, puis A sans WCO : position pièce inconnue et `rested:false`.
+- **Portée de la preuve visuelle** : le protocole dit désormais « aucune règle de rognage identifiée dans cette configuration ; rendu et défilement restent à vérifier ». L'accès à l'aide native en `title` reste non vérifié au toucher. Le calcul CSS et le banc de textes ne démontrent pas le rendu ni l'usage tactile.
+- **Périmètre** : `readStatus`, `createProof`, les gardes et les écritures vers la carte ne sont pas modifiés par ces corrections ; le reset existant reste celui du banc, sans contact matériel.
+
+### Vérifications après le septième avis
+
+Commande ciblée avant puis après modification du code de production :
+
+```text
+npx.cmd jest src/server/services/touch/__tests__/axis-a-reset.test.js src/server/services/touch/__tests__/axis-a-l1.test.js src/server/services/touch/__tests__/axis-a-config.test.js --coverage=false --runInBand
+```
+
+| Vérification | Résultat |
+|---|---|
+| Tests ciblés avant correction | **3 suites en échec ; 8 tests en échec, 55 réussis, 63 au total**, sortie 1. Les neuf nouveaux cas comprennent un changement de configuration annexe, déjà passant. |
+| Mêmes tests après correction | **3 suites / 63 tests réussis**, sortie 0 : L1 47, reset 9, configuration 7. |
+| `npx.cmd jest src/server/services/touch src/server/services/cncengine src/server/api grbl-simulator --coverage=false` | **70 suites / 2053 tests réussis**, 0 échec, 0 instantané Jest ; sortie 0, 93,252 s. |
+| `node examples/cncjs-touch/verify-project.cjs` | **236 / 236 contrôles réussis**, sortie 0, aucun essai matériel. |
+| `npx.cmd eslint` sur les six fichiers serveur touchés | **0 erreur, 0 avertissement**, sortie 0 : `job-service.js`, `report-proof.js`, `__tests__/axis-a-reset.test.js`, `__tests__/axis-a-l1.test.js`, `__tests__/axis-a-config.test.js`, `__tests__/support/c1-bench.js`. |
+| Comparaison avec les sources initiales conservées en mémoire pendant la reprise | Aucun changement hors du suivi A dans les deux fichiers de production ; `readStatus`, `createProof`, gardes et écritures vers la carte identiques. |
+
+Les nouveaux tests couvrent le reset alors que le réglage est retiré, le verrou à la publication, la désactivation/réactivation connue sans rapport ni publication intermédiaire, plusieurs enregistrements, la préservation du suivi lors d'une modification annexe et le nettoyage de l'abonnement. Les écritures du contrôleur restent celles du banc simulé.
+
 ### Écarts et non vérifié
 
+- **Limite de l'observation de configuration** : `change` est émis par le configstore après son rechargement, déclenché par `fs.watchFile`. Un aller-retour du fichier jamais observé par ce mécanisme reste hors du périmètre « désactivation connue » ; les tests reproduisent les événements de configuration effectivement connus du service.
 - Deux tables internes faibles observent passivement l'unité et le reset même si le réglage est absent, pour ne pas réutiliser une séance perdue lors d'une activation à chaud. Cela n'ajoute aucune écriture, aucun délai, aucun champ publié sans réglage et n'alimente aucune garde. Si le service n'a jamais observé `$13` dans la séance, A reste inconnu jusqu'à une lecture normale des réglages ; le suivi n'en déclenche aucune.
 - Le banc C1 abonne maintenant le service **avant** sa bannière et ses réglages simulés, afin qu'il reçoive effectivement ces événements. Aucun test C1 ou halt existant, ni aucune attente de ces tests, n'a été retouché.
 - L'aide commencée sur une ligne supplémentaire a été remplacée par `title` : `ui-2027.css` retrouve son contenu commité et `performance-v2.css` n'a pas besoin de correction. Les calculs portent sur le texte normal ; ils ne mesurent pas les glyphes ni les rectangles d'un navigateur.
