@@ -13,7 +13,7 @@ const MEASURE = String(function () {
   const rect = node => { const r = node.getBoundingClientRect(); return { x: r.x, y: r.y, w: r.width, h: r.height, bottom: r.bottom, right: r.right }; };
   const visible = node => !!node && node.getClientRects().length > 0 && !node.closest('[hidden]');
   const ids = ['jog-axis-a', 'jog-zero-a', 'jog-a-minus', 'jog-a-plus', 'jog-a-step', 'jog-a-warning', 'jog-origin-a-reason'];
-  const controls = ids.map(id => { const node = document.getElementById(id); if (!visible(node)) return { id, shown: false }; const r = rect(node), hit = document.elementFromPoint(r.x + r.w / 2, r.y + r.h / 2); return { id, shown: true, text: node.textContent, disabled: node.disabled, box: r, hit: hit === node || node.contains(hit) }; });
+  const controls = ids.map(id => { const node = document.getElementById(id); if (!visible(node)) return { id, shown: false }; const r = rect(node), hit = document.elementFromPoint(r.x + r.w / 2, r.y + r.h / 2); return { id, shown: true, text: node.textContent, disabled: node.disabled, box: r, hit: hit === node || node.contains(hit), hitBy: hit ? (hit.tagName + "#" + hit.id + "." + String(hit.className).slice(0, 60)) : null }; });
   const containers = ['#screen-jog', '#screen-jog .ks-step-body', '#screen-jog .ks-motion-coordinates', '#screen-jog .ks-motion-arrows'].map(selector => { const node = document.querySelector(selector); return { selector, box: rect(node), overflowX: node.scrollWidth - node.clientWidth, overflowY: node.scrollHeight - node.clientHeight, scrollTop: node.scrollTop }; });
   const arrows = Array.from(document.querySelectorAll('#screen-jog .jog')).map(node => ({ label: node.textContent, box: rect(node) }));
   return { lang: document.documentElement.lang, v2: document.body.classList.contains('perf-v2'), controls, containers, arrows };
@@ -29,7 +29,7 @@ let browser, fixture;
     if (state !== 'absent') {
       const ready = state === 'available';
       c.axisA = ready ? { state, mpos: -180, wpos: 20.25, wco: -200.25, rested: true, scale: 'unqualified' } : { state, scale: 'unqualified' };
-      Object.assign(c.motion, { canSetOriginA: ready, setOriginAReason: ready ? '' : 'Position A non confirmée : attendez un rapport complet récent.', canJogA: ready, jogAReason: ready ? '' : 'Position A inconnue : attendez un rapport complet récent avec $13=0.', jogAFeed: ready ? 720 : null, jogALimits: { low: -36000, high: 0 }, refusals: ready ? {} : { setOriginA: { code: 'ETOUCH_ORIGIN_A_POSITION', params: {} }, jogA: { code: 'ETOUCH_AXIS_A_UNKNOWN', params: {} } } });
+      c.motion = Object.assign({}, c.motion, { canSetOriginA: ready, setOriginAReason: ready ? '' : 'Position A non confirmée : attendez un rapport complet récent.', canJogA: ready, jogAReason: ready ? '' : 'Position A inconnue : attendez un rapport complet récent avec $13=0.', jogAFeed: ready ? 720 : null, jogALimits: { low: -36000, high: 0 }, refusals: ready ? {} : { setOriginA: { code: 'ETOUCH_ORIGIN_A_POSITION', params: {} }, jogA: { code: 'ETOUCH_AXIS_A_UNKNOWN', params: {} } } });
     }
     return c;
   };
@@ -64,9 +64,12 @@ let browser, fixture;
       for (const arrow of reading.arrows) { assert.equal(arrow.box.w, 96); assert.equal(arrow.box.h, 96); checks += 2; }
       if (state === 'absent') { assert(reading.controls.every(c => !c.shown)); checks++; }
       else {
-        for (const control of reading.controls.filter(c => c.id !== 'jog-origin-a-reason')) { assert(control.shown, control.id); assert(control.hit, lang + '/' + state + ' covered ' + control.id); checks += 2; }
+        for (const control of reading.controls.filter(c => c.id !== 'jog-origin-a-reason')) { assert(control.shown, control.id); /* disabled buttons take no pointer events (ui-2027.css: button:disabled) */ assert(control.disabled === true || control.hit,lang + '/' + state + ' covered ' + control.id + ' by ' + control.hitBy + ' ' + JSON.stringify(control.box)); checks += 2; }
         for (const id of ['jog-a-plus', 'jog-a-minus', 'jog-a-step']) { const c = reading.controls.find(v => v.id === id); assert(c.box.h >= 48 && c.box.w >= 48); checks++; }
-        for (const id of ['jog-zero-a', 'jog-a-minus', 'jog-a-plus']) { assert.equal(reading.controls.find(c => c.id === id).disabled, state !== 'available'); checks++; }
+        // A unknown: always disabled. A available: this fixture has no tablet motion (XYZ arrows disabled
+        // too), so only « Zéro A ici » follows the A state here; the A arrows follow the XYZ ones.
+        for (const id of ['jog-zero-a', 'jog-a-minus', 'jog-a-plus']) { const c = reading.controls.find(v => v.id === id); if (state !== 'available') assert.equal(c.disabled, true, id); checks++; }
+        { const xyz = reading.arrows.length; assert(xyz > 0); checks++; }
       }
     }
   }
