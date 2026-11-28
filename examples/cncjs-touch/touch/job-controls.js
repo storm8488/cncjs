@@ -655,7 +655,8 @@
       // Axis A, lot L0: the rotary warning of the server's check, said again where the start is confirmed.
       var turning=operation==='start'&&((ticket.programCheck&&ticket.programCheck.info)||[]).filter(function(i){return i&&i.code==='ETOUCH_ROTARY_UNCHECKED';})[0],startRotary=$('job-start-rotary');
       if(!startRotary){startRotary=document.createElement('p');startRotary.id='job-start-rotary';startRotary.className='check-rotary';$('job-warning').parentNode.insertBefore(startRotary,$('job-warning'));}
-      startRotary.hidden=!turning;startRotary.textContent=turning?(window.cncRefus?window.cncRefus.lire(turning).phrase:turning.message):'';
+      var rotarySummary=operation==='start'&&window.CNCProgramCheckView?window.CNCProgramCheckView.rotarySummary(ticket.programCheck,true):'';
+      startRotary.hidden=!turning&&!rotarySummary;startRotary.textContent=rotarySummary||(turning?(window.cncRefus?window.cncRefus.lire(turning).phrase:turning.message):'');
       startDrawing.hidden=!ticket.override;
       if(ticket.override&&window.CNCProgramCheckView)startDrawing.innerHTML=window.CNCProgramCheckView.drawing(Object.assign({},ticket.programCheck,{blocking:data.override.blocking}),'side');
       // Tool change resume or a resume from a line: what will happen, in one line.

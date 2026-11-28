@@ -249,3 +249,57 @@
 ['ETOUCH_ORIGIN_A_UNCONFIRMED','Zéro A non confirmé : le décalage a peut-être été écrit. Vérifiez la position A avant de continuer.','A zero not confirmed: the offset may have been written. Check the A position before continuing.','Cero A sin confirmar: puede que se haya escrito el desplazamiento. Compruebe la posición A antes de continuar.'],
 ['ETOUCH_AXIS_A_SEQUENCE','Position A non confirmée : attendez deux rapports au repos avec A avant le palpage ou le cadrage.','A position unconfirmed: wait for two reports at rest with A before probing or framing.','Posición A sin confirmar: espere dos informes en reposo con A antes de sondear o encuadrar.']
 );
+
+// L4: the server sends stable reason names, never untranslated free-text inside a template.
+(window.CNCTouchMessages=window.CNCTouchMessages||[]).push(
+['Indexage','Indexing','Indexado'],
+['Enroulé','Wrapped','Envolvente'],
+['Départ refusé','Start refused','Inicio rechazado'],
+['Axe A : de {a1}° à {a2}° (machine {m1}° à {m2}°, course 0 à {low}°)','A axis: {a1}° to {a2}° (machine {m1}° to {m2}°, travel 0 to {low}°)','Eje A: de {a1}° a {a2}° (máquina {m1}° a {m2}°, recorrido 0 a {low}°)'],
+['Plage Y : de {min} à {max} mm','Y range: {min} to {max} mm','Rango Y: de {min} a {max} mm'],
+['Volume balayé autour du mandrin non vérifié : pièce, mors, bridage, câbles.','Swept volume around the chuck not checked: workpiece, jaws, fixtures, cables.','Volumen barrido alrededor del mandril sin verificar: pieza, mordazas, sujeción, cables.'],
+['Touch ne calcule pas la vitesse sur la pièce.','Touch does not calculate speed on the workpiece.','Touch no calcula la velocidad sobre la pieza.'],
+['Aperçu sans la rotation A','Preview without A rotation','Vista previa sin la rotación A'],
+['Tenue A confirmée · repère {wcs}','A holding confirmed · coordinate system {wcs}','Sujeción A confirmada · coordenadas {wcs}'],
+['Tenue A non confirmée · repère {wcs}','A holding unconfirmed · coordinate system {wcs}','Sujeción A sin confirmar · coordenadas {wcs}'],
+['La machine déroulera {n} tours avant de commencer.','The machine will unwind {n} turns before starting.','La máquina desenrollará {n} vueltas antes de empezar.'],
+['Avance rapportée','Reported feed','Avance informado'],
+['Axe A perdu pendant le programme : arrêt demandé.','A axis lost during the program: stop requested.','Eje A perdido durante el programa: parada solicitada.']
+);
+(window.CNCTouchCodes=window.CNCTouchCodes||[]).push(
+['ETOUCH_START_ROTARY','Programme refusé, ligne {line} : {reason}.','Program refused, line {line}: {reason}.','Programa rechazado, línea {line}: {reason}.'],
+['ETOUCH_START_ROTARY_HOLD','Tenue A non confirmée : $1=255 doit être lu et holds déclaré après T5.','A holding unconfirmed: $1=255 must be read and holds declared after T5.','Sujeción A sin confirmar: debe leerse $1=255 y declararse holds tras T5.'],
+['ETOUCH_START_ROTARY_REFERENCE','Repérage A perdu : refaites « Zéro A ici » après confirmation de la tenue.','A reference lost: repeat “Zero A here” after confirming holding.','Referencia A perdida: repita «Cero A aquí» tras confirmar la sujeción.'],
+['ETOUCH_START_ROTARY_MODAL','État modal récent au repos requis : G21, G94 et repère A prouvé.','Recent modal state at rest required: G21, G94 and proven A coordinate system.','Se requiere un estado modal reciente en reposo: G21, G94 y coordenadas A verificadas.'],
+['ETOUCH_START_ROTARY_LOST','Axe A perdu pendant le programme : arrêt demandé.','A axis lost during the program: stop requested.','Eje A perdido durante el programa: parada solicitada.'],
+['ETOUCH_ROTARY_ANALYSIS','Analyse impossible pendant un programme avec A.','Analysis unavailable during a program with A.','Análisis no disponible durante un programa con A.']
+);
+(function(){
+  var reasons=[
+    ['expression','expression [ ou # interdite','[ or # expression forbidden','expresión [ o # prohibida'],
+    ['directive','directive % interdite','% directive forbidden','directiva % prohibida'],
+    ['axis','axe B ou C interdit','B or C axis forbidden','eje B o C prohibido'],
+    ['home','G28/G30 et leurs mémorisations interdits','G28/G30 and their stored-position commands forbidden','G28/G30 y sus órdenes de memorización prohibidos'],
+    ['system','commande $ interdite','$ command forbidden','orden $ prohibida'],
+    ['wordSpace','espace à l’intérieur d’un mot','space inside a word','espacio dentro de una palabra'],
+    ['syntax','syntaxe ou nombre non valide','invalid syntax or number','sintaxis o número no válido'],
+    ['unsupported','commande non admise dans un programme A','command not allowed in an A program','orden no admitida en un programa A'],
+    ['duplicate','paramètre répété','repeated parameter','parámetro repetido'],
+    ['modal','plusieurs commandes du même groupe modal','multiple commands in the same modal group','varias órdenes del mismo grupo modal'],
+    ['motion','G0 ou G1 requis avant le premier mouvement','G0 or G1 required before the first move','se requiere G0 o G1 antes del primer movimiento'],
+    ['units','G21 requis avant le premier A','G21 required before the first A','se requiere G21 antes del primer A'],
+    ['distance','G90 requis avant le premier A','G90 required before the first A','se requiere G90 antes del primer A'],
+    ['feedMode','G94 requis avant le premier A','G94 required before the first A','se requiere G94 antes del primer A'],
+    ['feed','avance F positive requise dès la première ligne G1','positive F feed required from the first G1 line','se requiere avance F positivo desde la primera línea G1'],
+    ['yWithA','Y et A interdits sur la même ligne','Y and A forbidden on the same line','Y y A prohibidos en la misma línea'],
+    ['yAfterA','Y interdit après le premier A en enroulé','Y forbidden after the first A in a wrapped program','Y prohibido tras el primer A en un programa envolvente'],
+    ['afterEnd','code exécutable après M2/M30','executable code after M2/M30','código ejecutable tras M2/M30'],
+    ['wcs','repère différent du repère A prouvé','coordinate system differs from the proven A system','coordenadas distintas de las verificadas para A'],
+    ['offset','décalage A non prouvé','A offset unproven','desplazamiento A sin verificar'],
+    ['travel','course $133 inconnue ou non positive','travel $133 unknown or not positive','recorrido $133 desconocido o no positivo'],
+    ['softLimits','limites $20=1 requises','limits $20=1 required','se requieren límites $20=1'],
+    ['initialRange','position A initiale hors course','initial A position outside travel','posición inicial A fuera del recorrido'],
+    ['range','cible A hors course avec la marge de 0,02°','A target outside travel including the 0.02° margin','destino A fuera del recorrido con el margen de 0,02°']
+  ];
+  reasons.forEach(function(r){window.CNCTouchCodes.push(['ETOUCH_START_ROTARY_REASON_'+r[0].toUpperCase(),'Programme refusé, ligne {line} : '+r[1]+'.','Program refused, line {line}: '+r[2]+'.','Programa rechazado, línea {line}: '+r[3]+'.']);});
+})();

@@ -105,6 +105,7 @@ export const createLoader = (deps) => {
     files, config, conflict, available, idle, hasAutomations, record, changed, log, jobInfo, controllerInfo, machineForCheck
   } = deps;
   const resumeMode = deps.resumeMode || (() => 'cnc');
+  const analysisReady = deps.analysisReady || (() => {});
 
   const fileConflict = (err) => {
     const message = err && FILE_MESSAGES[err.code];
@@ -155,10 +156,12 @@ export const createLoader = (deps) => {
   // preview is exactly the preamble the load sends before line `fromLine` of
   // the same file (fingerprint): the tablet draws it, it never recomputes it.
   const resumePlan = async (c, body) => {
+    analysisReady(c);
     available(c);
     validName(body.file);
     const mode = resumeMode(c);
     const { text: gcode, fingerprint } = await readProgram(body.file);
+    analysisReady(c);
     const plan = buildResume(gcode, Number(body.line), { name: body.file.replace(/--touch-\d{14}-[a-f0-9]{16}(?=\.[^.]+$)/, ''), mode });
     const r = record(c);
     const summary = { ...plan };
@@ -187,8 +190,10 @@ export const createLoader = (deps) => {
   // kept for the same file content and the same duration profile.
   let lastCheck = null;
   const checkFile = async (c, body) => {
+    analysisReady(c);
     validName(body.file);
     const { text, fingerprint } = await readProgram(body.file);
+    analysisReady(c);
     const r = record(c);
     // N1: with the display-only duration profile, so the spindle spin-up time is known before loading.
     const context = deps.timingContext ? deps.timingContext(c) : undefined;
@@ -199,6 +204,7 @@ export const createLoader = (deps) => {
   };
 
   const load = async (c, r, body, actor) => {
+    analysisReady(c);
     idle(c);
     if (r.loading) {
       throw conflict('Un chargement est déjà en cours.');
@@ -209,6 +215,7 @@ export const createLoader = (deps) => {
     r.ticket = null;
     try {
       const { text: gcode, fingerprint } = await readProgram(body.file);
+      analysisReady(c);
 
       // Recheck after asynchronous disk access, before replacing the loaded job.
       idle(c);
@@ -249,6 +256,7 @@ mode: plan.mode
           }
         });
       });
+      analysisReady(c);
       r.job = {
         revision,
         // Short id for the history (the revision itself is credential-shaped and masked there).

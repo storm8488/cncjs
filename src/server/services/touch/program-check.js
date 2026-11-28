@@ -18,6 +18,8 @@
 import { envelopeOf, usableOf } from './motion.js';
 // eslint-disable-next-line import/extensions
 import { createProgramTime } from './program-time.js';
+// eslint-disable-next-line import/extensions
+import { analyzeRotaryProgram, checkRotaryProgram } from './rotary-program.js';
 
 const MM_PER_INCH = 25.4;
 // Arc geometry only; travel comparisons are strict (float rounding guard only).
@@ -753,6 +755,18 @@ export const analyzeProgram = (gcode, timingContext) => {
   // Retain only a reference to the exact source (the sender already keeps it).
   // Rebuild solely when the rates/overrides at a new start differ from the load profile.
   time.timing.rebuild = rebuildTiming(gcode);
+  // No new enumerable state or work for an installation without A. If A is enabled after
+  // loading a file, the first check builds its L4 analysis from the exact retained source.
+  let rotaryAnalysis;
+  Object.defineProperty(a, 'rotaryAnalysis', { get: () => {
+    rotaryAnalysis = rotaryAnalysis || analyzeRotaryProgram(gcode);
+    return rotaryAnalysis;
+  } });
+  if (timingContext && timingContext.axisA && timingContext.axisA.enabled === true) {
+    if (a.rotaryAnalysis.program) {
+      a.timing.supported = false;
+    }
+  }
   return a;
 };
 
@@ -1076,7 +1090,9 @@ export const checkProgram = (analysis, machine = {}) => {
   // Axis A, lot L0: a warning of its own, after everything above was decided. No axis reason, no
   // extent, no `blocking` entry and no verdict depends on it.
   const rotary = analysis.rotary || null;
-  if (rotary) {
+  const rotaryCheck = machine.axisA && machine.axisA.enabled === true && analysis.rotaryAnalysis
+    ? checkRotaryProgram(analysis.rotaryAnalysis, machine) : null;
+  if (rotary && !(rotaryCheck && rotaryCheck.rotaryProgram)) {
     const letters = rotary.letters.split('').join(', ');
     const message = 'Ce programme fait tourner un axe rotatif (' + letters + ', première ligne ' + rotary.line + ') : CNC Touch ne le contrôle pas encore. Seuls X, Y et Z sont vérifiés.';
     info.push(reason('ETOUCH_ROTARY_UNCHECKED', { axis: letters, line: rotary.line, count: rotary.count }, message));
@@ -1115,6 +1131,9 @@ export const checkProgram = (analysis, machine = {}) => {
   }
   if (rotary) {
     out.rotary = { letters: rotary.letters, line: rotary.line, count: rotary.count };
+  }
+  if (rotaryCheck) {
+    Object.assign(out, rotaryCheck);
   }
   return out;
 };

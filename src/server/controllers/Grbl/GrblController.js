@@ -5,7 +5,6 @@ import {
   ensureString,
 } from 'ensure-type';
 import fsp from 'fs/promises';
-import * as gcodeParser from 'gcode-parser';
 import _ from 'lodash';
 import * as autolevel from '../../lib/autolevel';
 import EventTrigger from '../../lib/EventTrigger';
@@ -23,6 +22,7 @@ import evaluateAssignmentExpression from '../../lib/evaluate-assignment-expressi
 import x from '../../lib/json-stringify';
 import logger from '../../lib/logger';
 import translateExpression from '../../lib/translate-expression';
+import { parseGrblSentLine } from '../../lib/grbl-sent-line';
 import config from '../../services/configstore';
 import monitor from '../../services/monitor';
 import taskRunner from '../../services/taskrunner';
@@ -271,10 +271,7 @@ class GrblController {
           // Example: `G0 X[posx - 8] Y[ymax]` is converted to `G0 X2 Y50`
           line = translateExpression(line, context);
 
-          const { line: strippedLine, words } = gcodeParser.parseLine(line, {
-            flatten: true,
-            lineMode: 'stripped',
-          });
+          const { line: strippedLine, words } = parseGrblSentLine(line);
           line = strippedLine;
 
           // M0 Program Pause
@@ -407,10 +404,7 @@ class GrblController {
           // Example: `G0 X[posx - 8] Y[ymax]` is converted to `G0 X2 Y50`
           line = translateExpression(line, context);
 
-          const { line: strippedLine, words } = gcodeParser.parseLine(line, {
-            flatten: true,
-            lineMode: 'stripped',
-          });
+          const { line: strippedLine, words } = parseGrblSentLine(line);
           line = strippedLine;
 
           // M0 Program Pause

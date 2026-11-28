@@ -4,6 +4,7 @@
   var $=function(id){return document.getElementById(id);};
   // Laser profile (server-side machine type): the spindle value is an S set point, not a speed.
   function laser(){return !!(window.cncProfile&&window.cncProfile.kind()==='laser');}
+  function rotary(c){return !!(c&&c.programCheck&&c.programCheck.rotaryProgram);}
   // The spindle labels follow the machine type when it changes (Réglages), not only at load.
   function relabel(){
     var a=$('home-override-spindle-label'),b=$('home-live-spindle-label');
@@ -177,6 +178,7 @@
   function samePreview(pv,c){return !!(pv&&c&&pv.file===c.name&&!(c.fingerprint&&pv.fingerprint&&!samePrint(c.fingerprint,pv.fingerprint)));}
   function motionText(c,file,now){
     var ME=window.CNCMotionEstimate,img=$('home-job-image'),pv=img&&img.cncPreview;motionLeft=null;
+    if(rotary(c))return '';
     if(!ME||!pv||pv.file!==file||c&&!samePreview(pv,c)||img.hidden)return '';
     var est=pv.estimate;
     if(!est)return uiLocale.t('Estimation par les mouvements : indisponible pour cet aperçu (régénérez-le dans Fichiers).');
@@ -236,10 +238,13 @@
     // The live values are written only while Suivi is shown (mount() renders again on opening):
     // hidden, they were rewritten at every report for nothing.
     var homeShown=visible('home');
-    if(homeShown)set('home-live','textContent',feed===null&&rpm===null?'':uiLocale.t('Avance réelle ')+(feed===null?'—':number(feed)+' mm/min')+(laser()?uiLocale.t(' · Consigne S ')+(rpm===null?'—':number(rpm)):uiLocale.t(' · Broche ')+(rpm===null?'—':number(rpm)+uiLocale.t(' tr/min'))));
+    var programA=rotary(c);
+    if(homeShown)set('home-live','textContent',feed===null&&rpm===null?'':uiLocale.t(programA?'Avance rapportée ':'Avance réelle ')+(feed===null?'—':number(feed)+(programA?'':' mm/min'))+(laser()?uiLocale.t(' · Consigne S ')+(rpm===null?'—':number(rpm)):uiLocale.t(' · Broche ')+(rpm===null?'—':number(rpm)+uiLocale.t(' tr/min'))));
     // Work frame (G54…) next to the work coordinates, as reported by the controller; blank when unknown.
     var frameNode=$('home-work-frame');if(frameNode&&homeShown){var frame=c&&c.fresh&&c.operator&&/^G5[4-9]$/.test(String(c.operator.wcs||''))?' · '+c.operator.wcs:'';set('home-work-frame','textContent',frame);}
-    if(homeShown){set('home-live-feed','textContent',feed===null?'—':number(feed)+' mm/min');
+    if(homeShown){set('home-live-feed','textContent',feed===null?'—':number(feed)+(programA?'':' mm/min'));
+    var feedLabel=$('home-live-feed')&&$('home-live-feed').parentNode,feedTitle=uiLocale.t(programA?'Avance rapportée':'Avance réelle');feedLabel=feedLabel&&feedLabel.querySelector?feedLabel.querySelector('small'):null;if(feedLabel&&feedLabel.textContent!==feedTitle)feedLabel.textContent=feedTitle;
+    var notice=$('home-a-preview');if(programA&&!notice){notice=document.createElement('p');notice.id='home-a-preview';notice.className='home-a-preview';$('home-job-image').parentNode.appendChild(notice);}if(notice){set('home-a-preview','hidden',!programA);set('home-a-preview','textContent',programA?uiLocale.t('Aperçu sans la rotation A'):'');}
     set('home-live-spindle','textContent',rpm===null?'—':number(rpm)+(laser()?'':uiLocale.t(' tr/min')));}
     // Reprendre takes the primary place while the job is held; Démarrer otherwise.
     var held=!!(c&&c.workflow==='paused');
@@ -285,7 +290,8 @@
       var runDt=(now-runTrack.last)/1000;if(runDt>0&&runDt<=3&&c.workflow==='running'&&!/^alarm/i.test(String(c.activeState||'')))runTrack.active+=runDt;runTrack.last=now;
       var runP=null,jp=c.jobProgress;
       if(jp&&finiteNumber(jp.elapsedSeconds)&&jp.elapsedSeconds>=0)elapsed=jp.elapsedSeconds;
-      if('jobProgress' in c){
+      if(programA){runP=null;}
+      else if('jobProgress' in c){
         if(jp&&finiteNumber(jp.percent)&&jp.percent>=0&&jp.percent<=99&&finiteNumber(jp.durationSeconds)&&jp.durationSeconds>0&&finiteNumber(jp.remainingSeconds)&&jp.remainingSeconds>=0){runP=jp.percent;programProgress=jp;}
       }else if(!c.resume&&MEr&&typeof MEr.executedPercent==='function'&&samePreview(pvRun,c)&&pvRun.estimate){
         runP=MEr.executedPercent(pvRun.estimate,MEr.ratesFrom(c.settings),runTrack.active,100);
@@ -297,9 +303,9 @@
       if(progressKnown)p=runP;
       // When the duration model refuses the program, fall back to acknowledged lines
       // of a long file, where the few lines Grbl holds in its planner weigh less than one percent.
-      if(!progressKnown&&jp&&jp.durationSeconds===null&&(c.workflow==='running'||c.workflow==='paused')){
+      if(!progressKnown&&(programA||jp&&jp.durationSeconds===null)&&(c.workflow==='running'||c.workflow==='paused')){
         var lt=linesTotal(c);
-        if(finiteNumber(lt)&&lt>=2000){p=acknowledgedLine(c,lt)/lt*100;progressKnown=true;byLines=true;}
+        if(finiteNumber(lt)&&(programA?lt>0:lt>=2000)){p=acknowledgedLine(c,lt)/lt*100;progressKnown=true;byLines=true;}
       }
     }
     if(valid&&c.workflow==='running')p=Math.min(99,p);
@@ -356,9 +362,11 @@
         c.name&&(same||c.refusals&&c.refusals.start)&&c.startReason&&c.startReason!=='Rechargez le fichier avant un nouveau démarrage.'?(window.CNCProgramCheckView?window.CNCProgramCheckView.refusal(c,'start'):(uiLocale.message||uiLocale.t)(c.startReason)):
         c.name?(same?uiLocale.t('Rechargez le fichier pour un nouveau départ.'):uiLocale.t('Choisissez et chargez le fichier du prochain travail.')):
         selection?uiLocale.t('Chargez la sélection avant de démarrer.'):uiLocale.t('Choisissez un fichier dans Fichiers.');
+      var aLost=!!(c&&(c.axisA&&c.axisA.aLost||c.refusals&&c.refusals.resume&&c.refusals.resume.code==='ETOUCH_START_ROTARY_LOST'));
+      if(aLost)readiness=uiLocale.format?uiLocale.format('ETOUCH_START_ROTARY_LOST',{},'Axe A perdu pendant le programme : arrêt demandé.'):uiLocale.t('Axe A perdu pendant le programme : arrêt demandé.');
       set('home-job-ready','textContent',readiness);
       // The notice's tone follows the colour rules: red alarm, amber hold, blue running, green ready.
-      var tone=!c||!c.fresh?'off':/^alarm/i.test(c.activeState||'')||failed?'danger':c.workflow==='paused'||finiteNumber(c.stalledMs)&&c.workflow==='running'?'warn':c.workflow==='running'?'info':c.canStart?'ok':'off';
+      var tone=!c||!c.fresh?'off':aLost||/^alarm/i.test(c.activeState||'')||failed?'danger':c.workflow==='paused'||finiteNumber(c.stalledMs)&&c.workflow==='running'?'warn':c.workflow==='running'?'info':c.canStart?'ok':'off';
       var ready=$('home-job-ready');if(ready&&typeof ready.setAttribute==='function'&&(!ready.getAttribute||ready.getAttribute('data-tone')!==tone))ready.setAttribute('data-tone',tone);
       // Presentation only (performance-v2.css): the safety texts of a hold or an alarm are read without scrolling.
       var alertBoard=$('home-left').parentNode,alertOn=tone==='danger'||tone==='warn'||spinning?'1':'0';if(alertBoard&&typeof alertBoard.setAttribute==='function'&&(!alertBoard.getAttribute||alertBoard.getAttribute('data-v2-alert')!==alertOn))alertBoard.setAttribute('data-v2-alert',alertOn);
@@ -373,7 +381,7 @@
       // In an alarm no remaining time sits under « estimation suspendue » (motionText still refreshes motionLeft).
       var motion='';motionLeft=null;if(simulation||!c||!('jobProgress' in c))motion=motionText(c,file,now);if(alarmNow)motion='';set('home-job-motion','textContent',motion);set('home-job-motion','hidden',!motion);
       if(zones.on)gauges(c,valid,progressKnown?p:0,eta,remaining,programProgress,elapsedText);
-      set('home-job-note','textContent',simulation?uiLocale.t('Progression fictive sur 60 secondes, hors pauses. Aucun G-code exécuté.'):uiLocale.t('Progression estimée selon la durée des mouvements, sans les accélérations.'));
+      set('home-job-note','textContent',programA?uiLocale.t('Avancement compté en lignes'):simulation?uiLocale.t('Progression fictive sur 60 secondes, hors pauses. Aucun G-code exécuté.'):uiLocale.t('Progression estimée selon la durée des mouvements, sans les accélérations.'));
     }
     if(visible('files'))set('job-progress-summary','textContent',percent+' · '+eta+(elapsedText?' · '+elapsedText:''));
   }
@@ -541,7 +549,7 @@
     for(k=0;k<curve.n;k++){j=(curve.i-curve.n+k+CURVE_N)%CURVE_N;if(curve.t[j]<from)continue;points.push(Math.round((curve.t[j]-from)/CURVE_MS*3000)/10+','+Math.round((70-curve.v[j]/top*69)*10)/10);}
     var text=points.join(' '),line=$('home-gauge-curve-line');
     if(text!==curve.points&&line&&typeof line.setAttribute==='function'){curve.points=text;line.setAttribute('points',text);}
-    if(top!==curve.max){curve.max=top;set('home-gauge-curve-title','textContent',uiLocale.t('Avance réelle, dernière minute')+uiLocale.t(' · 0 à ')+number(top)+' mm/min');}
+    if(top!==curve.max||curve.rotary!==rotary(machine)){curve.max=top;curve.rotary=rotary(machine);set('home-gauge-curve-title','textContent',(curve.rotary?say('Avance rapportée, dernière minute'):uiLocale.t('Avance réelle, dernière minute'))+uiLocale.t(' · 0 à ')+number(top)+(curve.rotary?'':' mm/min'));}
   }
   // ---- Performance v2 Suivi (body.perf-v2, lot L4; design/v2/REFLEXION.md propositions 1, 2 and 8) ----
   // Only under perf-v2, which implies the wide layout (never on the RT): the scene keeps the left column with
@@ -695,7 +703,7 @@
       else if(last.workflow==='paused'&&m.workflow==='running')mark('pause',false,'resume',{});
     }
     if(ov&&age!==null&&finiteNumber(at))v2.last={ov:{feed:ov.feed,spindle:ov.spindle,rapid:ov.rapid},workflow:m.workflow,at:at};
-    var feed=units&&finiteNumber(m.feedrate)?Math.round((units==='in'?m.feedrate*25.4:m.feedrate)*10)/10:null,est=v2.estimate;
+    var feed=units&&finiteNumber(m.feedrate)?Math.round((units==='in'&&!rotary(m)?m.feedrate*25.4:m.feedrate)*10)/10:null,est=v2.estimate;
     o.update({version:1,available:r.known&&age!==null,identity:id,time:time,
       report:{freshness:!r.known||age===null?'unknown':fresh?'fresh':'stale',ageMs:age,wcs:typeof op.wcs==='string'&&op.wcs?op.wcs:null,units:units,position:pos,
         feedMmMin:feed,spindleS:finiteNumber(m.spindleSpeed)?m.spindleSpeed:null},
@@ -795,7 +803,7 @@
       else if(n[m.kind]!==undefined&&m.time&&finiteNumber(m.time.arrivalMonoMs)){marks+='M'+X(m.time.arrivalMonoMs)+' 0V70';n[m.kind]++;}
     });
     pathD('gaps',gaps);pathD('marks',marks);
-    set('home-gauge-curve-title','textContent',say('Avance rapportée, dernière minute')+say(' · 0 à ')+number(top)+' mm/min');
+    set('home-gauge-curve-title','textContent',say('Avance rapportée, dernière minute')+say(' · 0 à ')+number(top)+(rotary(machine)?'':' mm/min'));
     if(n.correction)parts.push(say('Corrections : ')+n.correction);if(n.pause)parts.push(say('pauses : ')+n.pause);if(n.gap)parts.push(say('trous de données : ')+n.gap);
     set('home-v2-curve-events','textContent',parts.length?parts.join(' · '):say('Aucun événement sur la minute'));
   }

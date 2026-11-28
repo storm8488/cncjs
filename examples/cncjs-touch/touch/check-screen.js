@@ -23,7 +23,7 @@
   function isActive(name){return !document.hidden&&shell.screen()===name;}
   function trusted(m,input){var d=input||last;return !!(m&&m.fresh&&d.transportConnected&&(!d.pilot||d.pilot.state!=='other')&&!d.systemCommand&&!d.busy);}
   function offsetProven(m){return !!(m&&m.workOffset&&m.workOffset.state==='proven');}
-  function overrideAllowed(m){return !!(trusted(m)&&m.homed&&!m.referenceLost&&offsetProven(m)&&m.workflow==='idle'&&view.outside(m.programCheck)&&m.programCheck.overridable===true);}
+  function overrideAllowed(m){return !!(trusted(m)&&m.homed&&!m.referenceLost&&offsetProven(m)&&m.workflow==='idle'&&view.outside(m.programCheck)&&m.programCheck.overridable===true&&!(m.programCheck.rotaryRefusals&&m.programCheck.rotaryRefusals.length));}
   function codes(check){return check&&check.codedReasons||[];}
   // Axis A, lot L0: the server's own warning about rotary words (A, B, C), '' when the file has none.
   function rotary(check){var r=(check&&check.info||[]).filter(function(i){return i&&i.code==='ETOUCH_ROTARY_UNCHECKED';})[0];return r?window.cncRefus.lire(r).phrase:'';}
@@ -37,6 +37,8 @@
       var o=m.workOffset;
       if(o&&(o.state==='unknown'||o.state==='checking'))phrase='La machine vérifie le zéro pièce. Attendez quelques secondes.';
       else {word='Zéro pièce à vérifier';var r=window.cncRefus.lire({code:o&&o.code||'ETOUCH_OFFSET_UNCONFIRMED'});phrase=r.phrase;remedies=r.remedes;}
+    }else if(c&&c.rotaryRefusals&&c.rotaryRefusals.length){
+      word='Départ refusé';phrase=view.rotaryRefusal(c.rotaryRefusals[0]);remedies=['choisir-fichier'];
     }else if(view.outside(c)){
       word='Dépasse';var g53=codes(c).filter(function(r){return r.code==='ETOUCH_CHECK_OUTSIDE_G53';})[0],b=view.blocks(c)[0];
       if(g53){phrase=t('Le fichier demande une position hors de la machine, ligne {n}. Refaire le zéro n’y change rien.').replace('{n}',g53.params&&g53.params.line||'—');remedies=['choisir-fichier'];}
@@ -102,7 +104,7 @@
     if(key===detailKey)return;detailKey=key;
     var host=$('check-details-values');view.show(host,c);
     ['X','Y','Z'].forEach(function(a){var e=c&&c.axes&&c.axes[a],p=document.createElement('p');p.textContent=a+' · '+t('Fichier')+' '+view.fmt(e&&e.machineMin)+' → '+view.fmt(e&&e.machineMax)+' mm · '+t('Course utilisable')+' '+view.fmt(e&&e.usable&&e.usable.low)+' → '+view.fmt(e&&e.usable&&e.usable.high)+' mm';host.appendChild(p);});
-    (c&&c.codedReasons||[]).concat(c&&c.info||[],c&&c.uninterpreted||[],m&&m.laserCheck&&m.laserCheck.reasons||[]).forEach(function(r){var p=document.createElement('p');p.textContent=typeof r==='string'?(locale.message||t)(r):r.code&&locale.format?locale.format(r.code,r.params,r.message||r.code)+' · '+r.code+' · '+(r.message||''):JSON.stringify(r);host.appendChild(p);});
+    (c&&c.codedReasons||[]).concat(c&&c.info||[],c&&c.rotaryRefusals||[],c&&c.uninterpreted||[],m&&m.laserCheck&&m.laserCheck.reasons||[]).forEach(function(r){var p=document.createElement('p');p.textContent=typeof r==='string'?(locale.message||t)(r):r.code&&locale.format?locale.format(r.code,r.params,r.message||r.code)+' · '+r.code+' · '+(r.message||''):JSON.stringify(r);host.appendChild(p);});
     var out=view.outside(c),allow=overrideAllowed(m),container=$('check-override-host');container.textContent='';
     text('check-override-warning',!out?'':allow?t('Démarrer quand même arrêtera la machine en alarme et lui fera perdre sa position.'):t('Sur cette machine, on ne peut pas démarrer malgré un dépassement.'));
     if(allow){var button=document.createElement('button');button.id='check-override-open';button.className='t-btn t-btn--warn';button.textContent=t('Démarrer malgré le dépassement…');button.addEventListener('click',function(){if(!overrideAllowed(machine()))return;window.cncJobControls.startOverride().then(function(r){if(r&&r.error)window.cncSeance.refuser(r.error);});});container.appendChild(button);}
@@ -114,7 +116,19 @@
     if(key!==drawKey){drawKey=key;$('check-top').innerHTML=view.drawing(c,'top',m&&m.coordinates);$('check-side').innerHTML=view.drawing(c,'side');var node=$('check-verdict');node.textContent='';view.axisLines(c).forEach(function(a){var p=document.createElement('p');p.setAttribute('data-verdict',a.verdict);p.textContent=a.text;node.appendChild(p);});}
     var info=(c&&c.info||[]).filter(function(r){return r&&r.code==='ETOUCH_CHECK_S_ABOVE_MAX';})[0];
     text('check-spindle',info?t('Le fichier demande {n} tr/min : la broche tournera à son maximum.').replace('{n}',info.params&&info.params.s):'');
-    text('check-rotary',rotary(c));prop('check-rotary','hidden',!rotary(c));
+    var a=view.rotaryProgram(c),refused=c&&c.rotaryRefusals&&c.rotaryRefusals[0];
+    screen.classList.toggle('check-with-a',!!a);
+    if(a&&!$('check-a-summary')){
+      var summary=document.createElement('p');summary.id='check-a-summary';summary.className='check-a-summary';$('check-top').parentNode.appendChild(summary);
+      var preview=document.createElement('p');preview.id='check-a-preview';preview.className='check-a-note';$('check-top').parentNode.insertBefore(preview,$('check-top'));
+      var scope=document.createElement('p');scope.id='check-a-scope';scope.className='check-a-note';$('check-side').parentNode.appendChild(scope);
+      var unwind=document.createElement('p');unwind.id='check-a-unwind';unwind.className='check-a-note';$('check-side').parentNode.appendChild(unwind);
+    }
+    text('check-a-summary',view.rotarySummary(c,false));prop('check-a-summary','hidden',!a);
+    text('check-a-preview',a?t('Aperçu sans la rotation A'):'');prop('check-a-preview','hidden',!a);
+    text('check-a-scope',a?t('Volume balayé autour du mandrin non vérifié : pièce, mors, bridage, câbles.')+'\n'+t('Touch ne calcule pas la vitesse sur la pièce.'):'');prop('check-a-scope','hidden',!a);
+    text('check-a-unwind',a&&a.firstTurns>1?t('La machine déroulera {n} tours avant de commencer.').replace('{n}',view.fmt(a.firstTurns)):'');prop('check-a-unwind','hidden',!(a&&a.firstTurns>1));
+    var rotaryText=refused?view.rotaryRefusal(refused):a?'':rotary(c);text('check-rotary',rotaryText);prop('check-rotary','hidden',!rotaryText);
     prop('check-rapids','hidden',isLaser(m));prop('check-frame-start','hidden',!m);
     if(isLaser(m)){
       clearFrame();text('check-frame-start',t('Cadrer…'));
