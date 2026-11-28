@@ -257,6 +257,24 @@ export const createService = (store, config, clock = monotonic, options = {}) =>
   const proof = createProof({ clock, conflict });
   // Axis A, lot L1: the fourth value of the reports, shown only (no guard reads it).
   const axisA = createAxisA({ clock });
+  // Only $13 actually received in this session, never GrblRunner's cache across a banner.
+  // Observe this even while display is disabled, so enabling it needs no extra board query.
+  const axisAUnits = new WeakMap();
+  const axisAResetAt = new WeakMap();
+  // A reset this service asks for (0x18): what is known of A is dropped at once and stays unknown
+  // until the banner of the restart (r.startups then moves on). Called just before the reset is
+  // written; no command, timer or published state changes without the display setting. The
+  // private session marker also covers enabling A between a reset request and its banner.
+  const resetAsked = (c) => {
+    const r = records.get(c);
+    if (r) {
+      axisAUnits.delete(r);
+      axisAResetAt.set(r, r.startups);
+      if (axisAEnabled(config)) {
+        axisA.drop(r);
+      }
+    }
+  };
 
   const jobProgress = (c, r) => {
     const j = r.job;
@@ -404,7 +422,9 @@ export const createService = (store, config, clock = monotonic, options = {}) =>
         r.reports += 1;
         proof.status(r, payload);
         if (axisAEnabled(config)) {
-          axisA.status(r, payload);
+          axisA.status(r, payload, { units: axisAUnits.get(r), held: axisAResetAt.get(r) === r.startups });
+        } else if (r.axisA) {
+          axisA.drop(r);
         }
         jobProgress(c, r);
         // The last explicit WCO: and the report that carried it (the block probe's check, C-03).
@@ -538,7 +558,8 @@ export const createService = (store, config, clock = monotonic, options = {}) =>
         r.wcoAt = null;
         r.wco = null;
         proof.init(r);
-        r.axisA = null;
+        axisA.drop(r);
+        axisAUnits.delete(r);
         // A Home state seen before the restart says nothing about the new session.
         r.sawHome = false;
         r.startups += 1;
@@ -596,6 +617,16 @@ export const createService = (store, config, clock = monotonic, options = {}) =>
         r.offset.modal();
         changed();
       };
+      r.axisASetting = (payload) => {
+        if (!payload || payload.name !== '$13' || axisAResetAt.get(r) === r.startups) {
+          return;
+        }
+        const units = reportUnitsOf(c);
+        if (axisAUnits.get(r) !== units && r.axisA) {
+          axisA.drop(r);
+        }
+        axisAUnits.set(r, units);
+      };
       r.file = () => {
         r.job = null;
         r.ticket = null;
@@ -610,6 +641,7 @@ export const createService = (store, config, clock = monotonic, options = {}) =>
       c.runner.on('status', r.status);
       c.runner.on('startup', r.reset);
       c.runner.on('parserstate', r.modal);
+      c.runner.on('settings', r.axisASetting);
       c.runner.on('raw', r.raw);
       // CNCjs rewinds the sender when a program ends, so "all lines acknowledged"
       // must be remembered when it happens to tell a finished job from a stopped one.
@@ -788,6 +820,7 @@ export const createService = (store, config, clock = monotonic, options = {}) =>
       c.runner.removeListener('status', r.status);
       c.runner.removeListener('startup', r.reset);
       c.runner.removeListener('parserstate', r.modal);
+      c.runner.removeListener('settings', r.axisASetting);
       c.runner.removeListener('raw', r.raw);
       c.runner.removeListener('error', r.error);
       c.runner.removeListener('alarm', r.alarmed);
@@ -1004,7 +1037,7 @@ export const createService = (store, config, clock = monotonic, options = {}) =>
   });
 
   // Stop sequence (feed hold, then soft reset once at rest): see halt.js.
-  const { haltPlan, halt } = createHalt({ clock, controllers, record, later, spindleOn });
+  const { haltPlan, halt } = createHalt({ clock, controllers, record, later, spindleOn, resetAsked });
 
   const readyFor = (c, action, revision, travel = null) => {
     const j = validJob(c, revision);
@@ -1431,6 +1464,7 @@ export const createService = (store, config, clock = monotonic, options = {}) =>
   // Z zero with a touch plate, and the tracking of Grbl's answers to the
   // lines the service sends itself: see plate-probe.js.
   const plateProbe = createPlateProbe({
+    resetAsked,
     config,
     clock,
     conflict,
@@ -1497,6 +1531,7 @@ export const createService = (store, config, clock = monotonic, options = {}) =>
 
   // Real probing at the corner block, Z / X / Y / XYZ: see block-probe.js.
   const blockProbe = createBlockProbe({
+    resetAsked,
     config,
     clock,
     conflict,
@@ -1632,6 +1667,9 @@ export const createService = (store, config, clock = monotonic, options = {}) =>
 
   const snapshot = (c) => {
     const r = record(c);
+    if (!axisAEnabled(config) && r.axisA) {
+      axisA.drop(r);
+    }
     const sender = c.sender.toJSON();
     const feederState = c.feeder.toJSON();
     const state = controllerStatus(c);
@@ -2688,6 +2726,7 @@ export const createService = (store, config, clock = monotonic, options = {}) =>
           // Never taken for a completed homing afterwards.
           r.homing.interrupted = true;
         }
+        resetAsked(c);
         c.command('reset');
         return { message: 'Réinitialisation envoyée pour interrompre la prise d’origine. Vérifiez l’immobilisation ; la carte demandera $H ou $X.' };
       }
@@ -2696,6 +2735,7 @@ export const createService = (store, config, clock = monotonic, options = {}) =>
       const door = /^Door/.test(activeState || '');
       if (c.workflow.state === 'idle' && door) {
         r.ticket = null;
+        resetAsked(c);
         c.command('reset');
         return { message: 'Arrêt avec porte ouverte (réinitialisation). La carte peut demander $H ou $X.' };
       }
@@ -2724,6 +2764,7 @@ export const createService = (store, config, clock = monotonic, options = {}) =>
       markStopped();
       c.command('gcode:stop');
       if (door) {
+        resetAsked(c);
         c.command('reset');
       } else {
         halt(c, plan);

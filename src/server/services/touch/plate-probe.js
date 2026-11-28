@@ -90,6 +90,8 @@ export const createPlateProbe = (deps) => {
     pauseKind, modalFresh, allSettings, settingNumber, hasAutomations, grblCode, probeInput, moving, referenceReady,
     haltPlan, halt, control, transports, transportActors, homingActive, proof
   } = deps;
+  // Axis A, lot L1 (display only): told just before a reset is written. Optional.
+  const resetAsked = deps.resetAsked || (() => {});
   const throwIf = (err) => {
     if (err) {
       throw err;
@@ -636,6 +638,7 @@ export const createPlateProbe = (deps) => {
     if (!probing.cancelled) {
       stop(c, r, null, true);
     } else if (!probing.halted) {
+      resetAsked(c);
       c.command('reset');
       probing.halted = { startups: r.startups, reports: r.reports };
       changed();

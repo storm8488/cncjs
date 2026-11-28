@@ -218,6 +218,8 @@ export const setup = async ({
   ctx.lines = () => c.written.filter((b) => /\n$/.test(b)).map((b) => b.trim());
 
   // The board starts, its settings are read, it homes, then stands at rest.
+  // Attach the service before these replies: a cached $13 is not a reading in this session.
+  ctx.service.list();
   ctx.say('Grbl ' + version + ' [\'$\' for help]');
   Object.keys(set).forEach((k) => ctx.say('$' + k + '=' + set[k]));
   ctx.generation = ctx.state().generation;

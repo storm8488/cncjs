@@ -47,7 +47,7 @@ Aucun bouton, aucune requête : le banc le vérifie.
 4. **Suites existantes** : aucune attente retouchée. Le banc `support/c1-bench.js` reçoit trois options nouvelles (`a`, `wcoA`, `config`), sans effet quand elles sont absentes ; les 73 tests C1 passent tels quels.
 5. **Empreintes du corpus** (33 programmes) : inchangées.
 
-## Tests
+## Tests de la livraison initiale (avant les corrections ci-dessous)
 
 | Suite | Résultat |
 |---|---|
@@ -91,3 +91,38 @@ Premier essai rejeté : A écrit dans le titre de la carte (« TRAVAIL · G54 A 
 - La page v1 de la RT laser n'a pas été regardée à part ; sans le réglage elle ne reçoit rien.
 - Le rendu en anglais, en espagnol et en grand texte n'a pas été capturé (les textes sont prouvés par le banc, pas leur place à l'écran).
 - La cadence réelle du `WCO:` à quatre valeurs sur la carte : entre deux `WCO:`, la valeur pièce de A vient du dernier reçu.
+
+## Après les relectures du code
+
+Corrections commencées par l'auteur précédent, puis **terminées le 28 novembre 2026 par Astra (gpt-6-astra)**. Le [sixième avis](AXE-A-AVIS-ASTRA-6.md) est recopié intégralement, avec un titre et des liens relatifs ; son verdict historique « à revoir » est conservé. Les résultats ci-dessous concernent les modifications non commitées, sans installation.
+
+### Fait
+
+- **Unité et séance de A** : le service observe les réponses `$13` du vrai parseur. Le cache de réglages conservé par GrblRunner après une bannière ne suffit plus. Changement d'unité, unité inconnue, bannière ou reset demandé invalident position, décalage et repos. Un aller-retour `$13=0 → 1/inconnu → 0`, même sans rapport ou publication intermédiaire, ne fait pas réapparaître les anciennes valeurs.
+- **Après confirmation de `$13=0`** : nouveau rapport A obligatoire ; l'autre repère attend un nouveau WCO.A, dans ce rapport ou après. Un WCO reçu avant le premier A ne suffit pas. Le rejeu demandé donne bien : pouces → inconnu ; `$13=0` seul → inconnu ; A=25,4 sans WCO → machine=25,4, pièce inconnue, jamais 24,9.
+- **Reset demandé** : notification synchrone juste avant chacun des resets existants dans `halt.js`, `block-probe.js`, `plate-probe.js` et `job-service.js`. A reste inconnu jusqu'à la bannière, puis une nouvelle lecture `$13=0` et de nouveaux rapports. Les huit tests de `axis-a-reset.test.js` observent l'invalidation avant l'écriture ; avec/sans réglage, ils comparent les octets, leurs horaires et l'état publié hors A. Aucun reset supplémentaire, aucune attente ajoutée, aucune garde de mouvement modifiée. `readStatus` et `createProof` restent intacts ; attentes des tests C1 et halt inchangées.
+- **Réglage à chaud** : suppression observée par rapport ou publication → suivi effacé ; remise → état neuf. Le contrôle `seen !== r.reports - 1` est aussi testé directement pour un rapport manqué. Le cas reset pendant la désactivation, puis réactivation avant bannière, reste inconnu.
+- **Rejeu de séance** : six combinaisons, rapports XYZ / XYZA nul / XYZA variable, réglage absent ou actif. Les empreintes déterministes et temps du banc restent comparés ; seuls les chemins des identifiants aléatoires et dates réelles sont neutralisés. Le départ fournit `revision`, vérifie exactement le refus pour état trop ancien sans écriture, puis un départ accepté, `START` unique et workflow `running`.
+- **Page FR / EN / ES** : « échelle non vérifiée » reste visible. L'attribut d'aide `title` précise « Position rapportée par la carte ; orientation réelle du mandrin non vérifiée. » sans ajouter une ligne. Le texte ne dépend pas de `rested` ; il ne présente jamais le repos rapporté comme un maintien mécanique.
+- **V2 1366 × 911** : le banc résout la cascade réelle, où `responsive.css` avec `#screen-home` impose déjà `overflow:auto` à `.job-metrics`. Budget disponible : **663 px** ; socle avec A **560,4 px** en travail/pause, **629,2 px** avec deux raisons d'alarme d'une ligne. Les messages plus longs défilent ; la carte A a une hauteur automatique et un débordement visible. Calcul et limites détaillés dans [le protocole, section L1 axe A](../refonte/PROTOCOLE-ESSAI.md).
+- **Installation et essai** : protocole corrigé pour le réglage relu à chaud dans les deux sens, sans redémarrage serveur. Rechargement forcé du kiosque à l'installation, car le cache `v2v` reste inchangé.
+
+### Vérifications de cette reprise
+
+| Vérification | Résultat |
+|---|---|
+| `npx jest src/server/services/touch src/server/services/cncengine src/server/api grbl-simulator --coverage=false` | **69 suites / 2044 tests réussis**, 0 échec ; sortie naturelle 0, 92,381 s. |
+| `node examples/cncjs-touch/verify-project.cjs` | **236 / 236 contrôles réussis**, sortie 0, sans navigateur ni essai matériel. |
+| `npx eslint` sur les huit fichiers `src/server` modifiés ou ajoutés | **0 erreur, 0 avertissement**, sortie 0. |
+| Tests A serveur | **46 tests L1 + 8 tests reset**, inclus dans la suite complète. |
+| Contre-épreuves | Les tests échouent avant correction pour bannière/unité, WCO précédant A et reset pendant OFF. Invalidation `drop` neutralisée : 8 tests reset échouent ; contrôle de continuité `seen` retiré : 1 test échoue. L'ancienne normalisation fait échouer 1 test, l'omission de `revision` les 2 rejeux. Suppression de l'aide, ajout d'une ligne d'aide ou retour forcé à `overflow:hidden` font échouer le banc page. Copies temporaires supprimées. |
+
+Sous PowerShell, `npx.ps1` est bloqué par la stratégie locale : commandes exécutées avec **`npx.cmd`**, sans modifier cette stratégie. Les messages Node sur `localStorage` et les journaux d'erreurs volontairement simulées n'ont pas empêché la réussite de Jest.
+
+### Écarts et non vérifié
+
+- Deux tables internes faibles observent passivement l'unité et le reset même si le réglage est absent, pour ne pas réutiliser une séance perdue lors d'une activation à chaud. Cela n'ajoute aucune écriture, aucun délai, aucun champ publié sans réglage et n'alimente aucune garde. Si le service n'a jamais observé `$13` dans la séance, A reste inconnu jusqu'à une lecture normale des réglages ; le suivi n'en déclenche aucune.
+- Le banc C1 abonne maintenant le service **avant** sa bannière et ses réglages simulés, afin qu'il reçoive effectivement ces événements. Aucun test C1 ou halt existant, ni aucune attente de ces tests, n'a été retouché.
+- L'aide commencée sur une ligne supplémentaire a été remplacée par `title` : `ui-2027.css` retrouve son contenu commité et `performance-v2.css` n'a pas besoin de correction. Les calculs portent sur le texte normal ; ils ne mesurent pas les glyphes ni les rectangles d'un navigateur.
+- **Aucun navigateur lancé pendant cette reprise.** Harnais navigateur et captures historiques ci-dessus non rejoués. Restent à vérifier : rendu réel FR/EN/ES et grands textes, aide native sur kiosque tactile, défilement tactile, rechargement forcé et chaîne serveur → page.
+- **Aucun accès machine/tablette, aucune commande réseau vers la machine, aucun essai matériel.** Axe réellement rapporté, unité angulaire, orientation du mandrin, maintien et cadence WCO réels non qualifiés. Aucun PNG ajouté, aucun commit ni push.

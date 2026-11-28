@@ -325,7 +325,7 @@ M2
 
 ## L1 axe A — Voir la position A (sans mouvement, ajouté le 27 novembre 2026)
 
-Rien de cette fonction ne commande la machine : elle affiche la quatrième valeur des rapports de la carte. **Aucun mouvement dans cet essai.** Détail : `../axe-a/L1-RAPPORT.md`.
+Rien de cette fonction ne commande la machine : elle affiche la quatrième valeur des rapports de la carte. L'observation reste passive, réglage absent ou posé : aucune commande ni requête supplémentaire pour obtenir A ou `$13`. **Aucun mouvement dans cet essai.** Détail : `../axe-a/L1-RAPPORT.md`.
 
 **Le réglage.** C'est le coordinateur qui le pose, sur accord de l'opérateur, dans le fichier `.cncrc` du serveur de la tablette, à côté de `motion` :
 
@@ -336,20 +336,29 @@ Rien de cette fonction ne commande la machine : elle affiche la quatrième valeu
 }
 ```
 
-Puis redémarrage du serveur CNCjs (le réglage est lu par le serveur), et **rechargement forcé du kiosque** : la version de cache de la page (`v2v`) n'a pas changé avec ce lot. Pour revenir en arrière : retirer la ligne `axisA`, redémarrer.
+Le réglage est relu **à chaud, sans redémarrer le serveur**, dans les deux sens : poser `axisA.enabled: true` active le suivi ; retirer `axisA` le désactive. Après une interruption du suivi, de nouveaux rapports sont nécessaires : les anciennes valeurs ne servent pas à retrouver la position pièce.
+
+À l'installation des fichiers du lot, faire un **rechargement forcé du kiosque** : la version de cache de la page (`v2v`) est inchangée. Ce rechargement installe le nouveau code de la page ; il n'est pas nécessaire à chaque changement du réglage.
 
 | # | Geste | Attendu |
 |---|---|---|
-| L1-1 | **Avant** de poser le réglage : installer le lot, recharger, 5 · Usinage. | Écran comme avant : aucune ligne A. Refaire un pas X, un zéro, un cadrage à vide habituels : rien n'a changé. |
-| L1-2 | Poser le réglage, redémarrer le serveur, recharger. Machine allumée, moteur A branché, au repos. 5 · Usinage. | Dans la carte « Travail », sous X, Y, Z : « A 0.000 ° · Machine A 0.000 ° · échelle non vérifiée ». X, Y, Z sont à leur place, rien ne déborde. |
+| L1-1 | **Avant** de poser le réglage : installer le lot, recharger de force, 5 · Usinage. | Écran comme avant : aucune ligne A. Vérifier les affichages et commandes habituels sans les actionner ; aucun mouvement dans cet essai. |
+| L1-2 | Poser le réglage **sans redémarrer le serveur ni recharger la page**. Machine allumée, moteur A branché, au repos. 5 · Usinage. | Dans la carte « Travail », sous X, Y, Z : « A … ° · Machine A … ° · échelle non vérifiée », après de nouveaux rapports valides. Les nombres ne sont pas forcément zéro. L'aide de la ligne précise « Position rapportée par la carte ; orientation réelle du mandrin non vérifiée. » X, Y, Z sont à leur place. |
 | L1-3 | Regarder la ligne pendant dix secondes. | Les valeurs restent affichées (pas de « A — » qui clignote). Si « A — » apparaît par moments : le noter, avec l'état de la machine. |
 | L1-4 | Éteindre la carte (ou débrancher l'USB), attendre cinq secondes. | « A — » (et les valeurs X, Y, Z habituelles d'une machine absente). |
-| L1-5 | Rallumer, reconnecter, **sans** prise d'origine. | La ligne revient avec des valeurs. La valeur pièce peut rester « A — » quelques secondes, le temps que la carte redise son décalage. |
-| L1-6 | Réglages : anglais, puis espagnol. | « scale not checked », « escala sin comprobar » ; rien ne déborde. Revenir au français. |
+| L1-5 | Rallumer, reconnecter, **sans** prise d'origine. | La bannière invalide l'ancienne unité : attendre une **nouvelle lecture confirmant `$13=0`**, puis un nouveau rapport A et un nouveau WCO.A. Avant cela : « A — » ; la valeur pièce peut rester inconnue après le retour de la valeur machine. |
+| L1-6 | Réglages : anglais, puis espagnol. | « scale not checked », « escala sin comprobar » ; l'aide de la ligne est traduite et précise l'origine carte et l'orientation réelle non vérifiée. Rien ne déborde. Revenir au français. |
 | L1-7 | 3 · Zéro pièce, 4 · Contrôle. | Aucun bouton A, aucune flèche A : ces écrans sont inchangés. |
+| L1-8 | Retirer `axisA` du réglage, attendre quelques rapports, puis le remettre, **sans redémarrer le serveur ni recharger la page**. | La ligne disparaît, puis revient. Le suivi repart sans ancien décalage ni ancien repos ; la valeur pièce attend un nouveau WCO.A. |
+
+**Calcul hors navigateur — v2, 1366 × 911, texte normal.** La hauteur de la colonne est `911 − 72 − 16 − 32 − 52 − 76 = 663 px` : bandeau, réserve de `viewport-fit.js`, marge de l'écran, en-tête et pied de séance. Le budget conservateur de la carte « Travail » est `48 + (16 × 1,4 + 2) = 72,4 px` avec la ligne A, soit environ 24 px supplémentaires. L'aide est dans l'attribut natif `title` et ne crée pas de ligne supplémentaire.
+
+Le socle de la colonne en travail et en pause est `112 + 72,4 + 240 + 100 + 3 × 12 = 560,4 px` (avancement, position, trois rangées de corrections avec leur padding, minimum du message et intervalles). En alarme, deux raisons d'une ligne dans les corrections portent ce budget à `629,2 px`. Les messages de pause, de palpage ou d'alarme peuvent être plus longs : ce calcul ne borne pas leur texte. Ils restent accessibles par défilement de la colonne.
+
+La cascade est vérifiée par `test-axis-a-l1.cjs` sur le DOM de la page pour `Run`, `Hold` et `Alarm` : `responsive.css`, règle `body.ks-ui #screen-home .job-metrics`, gagne sur l'ancien `overflow:hidden` de `performance-v2.css` grâce à l'identifiant `#screen-home` et impose **`overflow:auto`**. La carte avec A est `height:auto; overflow:visible` et son conteneur ne rétrécit pas. Le CSS actuel ne rogne donc pas la ligne ou le surplus des messages ; aucune correction supplémentaire de la mise en page v2 n'est nécessaire. **Reste à vérifier dans un navigateur** : rectangles effectivement rendus, retours des traductions, grands textes, accès à l'aide native sur le kiosque et défilement tactile. Les bancs DOM/CSS ne mesurent pas ces points.
 
 **Ne pas essayer** : déplacer A, même depuis le PC. L'échelle n'est pas qualifiée (`$103=800` : un ordre de 1° ferait tourner de 15 à 30°). Les essais avec mouvement sont T0 à T11 de `../axe-a/AXE-A-CONCEPTION.md`, à part.
 
-**Ce que cet essai ne montre pas** : que la valeur affichée est bien l'angle du mandrin, ni qu'elle est en degrés.
+**Ce que cet essai ne montre pas** : que la valeur affichée est bien l'angle du mandrin, ni qu'elle est en degrés. Deux rapports immobiles ne prouvent pas le maintien mécanique du mandrin ; une rotation manuelle peut ne pas être vue par la carte.
 
 **Relevé à rendre** : une photo de 5 · Usinage en L1-2, ce qui s'est passé en L1-3 et L1-5, tout texte coupé.

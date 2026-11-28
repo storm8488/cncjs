@@ -60,7 +60,7 @@ describe('lot L1: the fourth number of a raw status line', () => {
     const say = (raw) => {
       r.reports += 1;
       now += 200;
-      tracker.status(r, { raw });
+      tracker.status(r, { raw }, { units: 'mm' });
       return tracker.view(r, { reportUnits: 'mm' });
     };
     const four = '<Idle|MPos:1.000,2.000,3.000,4.000|FS:0,0>';
@@ -73,6 +73,29 @@ describe('lot L1: the fourth number of a raw status line', () => {
     expect(say('<Jog|MPos:1.000,2.000,3.000,4.500|FS:0,0>')).toMatchObject({ mpos: 4.5, rested: false });
     now += PROOF_MAX_AGE_MS + 1;
     expect(tracker.view(r, { reportUnits: 'mm' })).toEqual(UNKNOWN);
+    // Without a unit said to be millimetres, nothing is kept; a held tracker shows nothing either.
+    expect(say(four)).toMatchObject({ state: 'available' });
+    r.reports += 1;
+    tracker.status(r, { raw: four });
+    expect(tracker.view(r, { reportUnits: 'mm' })).toEqual(UNKNOWN);
+    r.reports += 1;
+    tracker.status(r, { raw: four }, { units: 'mm', held: true });
+    expect(tracker.view(r, { reportUnits: 'mm' })).toEqual(UNKNOWN);
+    tracker.drop(r);
+    expect(r.axisA).toBe(null);
+  });
+
+  test('a tracker that missed a report must discard its offset and rest count', () => {
+    const tracker = createAxisA({ clock: () => 1000 });
+    const r = { reports: 1 };
+    const raw = '<Idle|MPos:1,2,3,30|FS:0,0>';
+    tracker.status(r, { raw: raw.replace('>', '|WCO:0,0,0,10>') }, { units: 'mm' });
+    r.reports += 1;
+    tracker.status(r, { raw }, { units: 'mm' });
+    expect(tracker.view(r, { reportUnits: 'mm' })).toMatchObject({ wpos: 20, rested: true });
+    r.reports += 2; // Display disabled for one report, then enabled again.
+    tracker.status(r, { raw }, { units: 'mm' });
+    expect(tracker.view(r, { reportUnits: 'mm' })).toMatchObject({ mpos: 30, wpos: null, wco: null, rested: false });
   });
 });
 
@@ -176,12 +199,165 @@ describe('lot L1: the three states, through the real parser and the real service
     expect(ctx.state().axisA).toMatchObject({ state: 'available', wpos: 20 });
     ctx.say('Grbl 1.1h [\'$\' for help]');
     expect(ctx.state().axisA).toEqual(UNKNOWN);
+    // GrblRunner keeps its settings across a banner; that old $13 proves nothing here.
+    ctx.rep('Idle', { wco: ctx.wco });
+    expect(ctx.state().axisA).toEqual(UNKNOWN);
     Object.keys(SETTINGS).forEach((k) => ctx.say('$' + k + '=' + SETTINGS[k]));
+    expect(ctx.state().axisA).toEqual(UNKNOWN);
     ctx.rep('Idle');
     // The offset said before the restart is not kept: no work value until a new WCO:.
     expect(ctx.state().axisA).toMatchObject({ state: 'available', mpos: 30, wpos: null, wco: null, rested: false });
     ctx.rep('Idle', { wco: ctx.wco });
     expect(ctx.state().axisA).toMatchObject({ mpos: 30, wpos: 20, wco: 10, rested: true });
+  });
+
+  // After the code reviews: a value read under one unit is never shown under another.
+  test('$13 from 1 to 0: nothing kept; a new report for A, then a new WCO for the work value', async () => {
+    const ctx = await setup({ config: ON, a: 1, wcoA: 0.5, settings: { ...SETTINGS, 13: 1 } });
+    ctx.rest();
+    expect(ctx.state().axisA).toEqual(UNKNOWN);
+    ctx.say('$13=0');
+    expect(ctx.state().axisA).toEqual(UNKNOWN);
+    ctx.rep('Idle', { a: 25.4 });
+    expect(ctx.state().axisA).toEqual({ state: 'available', mpos: 25.4, wpos: null, wco: null, rested: false, scale: 'unqualified' });
+    ctx.rep('Idle', { a: 25.4, wco: ctx.wco, wcoA: 12.7 });
+    expect(ctx.state().axisA).toMatchObject({ mpos: 25.4, wpos: 12.7, wco: 12.7, rested: true });
+  });
+
+  test('$13 from unknown to 0: nothing kept either', async () => {
+    const { 13: dropped, ...unread } = SETTINGS;
+    expect(dropped).toBe(0);
+    const ctx = await setup({ config: ON, a: 30, wcoA: 10, settings: unread });
+    ctx.rest();
+    expect(ctx.state().axisA).toEqual(UNKNOWN);
+    ctx.say('$13=0');
+    expect(ctx.state().axisA).toEqual(UNKNOWN);
+    ctx.rep('Idle');
+    expect(ctx.state().axisA).toMatchObject({ state: 'available', mpos: 30, wpos: null, wco: null, rested: false });
+    ctx.rep('Idle', { wco: ctx.wco });
+    expect(ctx.state().axisA).toMatchObject({ mpos: 30, wpos: 20, wco: 10, rested: true });
+  });
+
+  test('after $13=0, a WCO received before the first A cannot supply its other frame', async () => {
+    const ctx = await setup({ config: ON, a: 30, wcoA: 10, settings: { ...SETTINGS, 13: 1 } });
+    ctx.say('$13=0');
+    ctx.rep('Idle', { a: null, wco: ctx.wco });
+    ctx.rep('Idle');
+    expect(ctx.state().axisA).toMatchObject({ mpos: 30, wpos: null, wco: null, rested: false });
+    ctx.rep('Idle', { wco: ctx.wco });
+    expect(ctx.state().axisA).toMatchObject({ mpos: 30, wpos: 20, wco: 10, rested: true });
+  });
+
+  test('$13 from 0 to 1: unknown at once, and nothing of before comes back with $13=0', async () => {
+    const ctx = await setup({ config: ON, a: 30, wcoA: 10 });
+    ctx.rest();
+    expect(ctx.state().axisA).toMatchObject({ state: 'available', wpos: 20 });
+    ctx.say('$13=1');
+    expect(ctx.state().axisA).toEqual(UNKNOWN);
+    ctx.rep('Idle');
+    ctx.say('$13=0');
+    expect(ctx.state().axisA).toEqual(UNKNOWN);
+    ctx.rep('Idle');
+    expect(ctx.state().axisA).toMatchObject({ state: 'available', mpos: 30, wpos: null, wco: null, rested: false });
+  });
+
+  test.each(['1', 'unknown'])('$13 from 0 to %s and back, without a status or snapshot between: the old A and WCO stay invalid', async (unit) => {
+    const ctx = await setup({ config: ON, a: 30, wcoA: 10 });
+    ctx.rest();
+    expect(ctx.state().axisA).toMatchObject({ wpos: 20, rested: true });
+    ctx.say('$13=' + unit, '$13=0');
+    expect(ctx.state().axisA).toEqual(UNKNOWN);
+    ctx.rep('Idle');
+    expect(ctx.state().axisA).toMatchObject({ mpos: 30, wpos: null, wco: null, rested: false });
+  });
+
+  test.each([
+    ['a stop with the door open', 'Door:0'],
+    ['a stop in a completed hold', 'Hold:0']
+  ])('a reset asked by the service (%s): A unknown at once, until the banner and a new report', async (name, state) => {
+    const ctx = await setup({ config: ON, a: 30, wcoA: 10 });
+    ctx.rest();
+    ctx.rep(state);
+    expect(ctx.state().axisA).toMatchObject({ state: 'available', mpos: 30 });
+    await ctx.req('stop');
+    expect(ctx.c.written).toContain('\x18');
+    expect(ctx.state().axisA).toEqual(UNKNOWN);
+    // The board still answers before it restarts: those reports show nothing.
+    ctx.rep(state);
+    ctx.rep('Idle', { wco: ctx.wco });
+    expect(ctx.state().axisA).toEqual(UNKNOWN);
+    ctx.say('Grbl 1.1h [\'$\' for help]');
+    expect(ctx.state().axisA).toEqual(UNKNOWN);
+    ctx.rep('Alarm');
+    expect(ctx.state().axisA).toEqual(UNKNOWN);
+    ctx.say('$13=0');
+    expect(ctx.state().axisA).toEqual(UNKNOWN);
+    ctx.rep('Alarm');
+    expect(ctx.state().axisA).toMatchObject({ state: 'available', mpos: 30, wpos: null, wco: null, rested: false });
+  });
+
+  test('the setting removed then put back while running: the offset of before is not used', async () => {
+    const config = { ...ON };
+    const ctx = await setup({ config, a: 30, wcoA: 10 });
+    ctx.rest();
+    expect(ctx.state().axisA).toMatchObject({ wpos: 20, wco: 10 });
+    delete config['touch.axisA.enabled'];
+    expect('axisA' in ctx.state()).toBe(false);
+    ctx.rep('Idle', { wco: ctx.wco, wcoA: 99 });
+    ctx.rep('Idle');
+    config['touch.axisA.enabled'] = true;
+    expect(ctx.state().axisA).toEqual(UNKNOWN);
+    ctx.rep('Idle');
+    expect(ctx.state().axisA).toEqual({ state: 'available', mpos: 30, wpos: null, wco: null, rested: false, scale: 'unqualified' });
+    ctx.rep('Idle', { wco: ctx.wco, wcoA: 99 });
+    expect(ctx.state().axisA).toMatchObject({ mpos: 30, wpos: -69, wco: 99, rested: true });
+  });
+
+  test('the setting removed and observed, then enabled without another report: A starts anew', async () => {
+    const config = { ...ON };
+    const ctx = await setup({ config, a: 30, wcoA: 10 });
+    expect(ctx.state().axisA).toMatchObject({ wpos: 20, rested: true });
+    delete config['touch.axisA.enabled'];
+    expect(ctx.state()).not.toHaveProperty('axisA');
+    config['touch.axisA.enabled'] = true;
+    expect(ctx.state().axisA).toEqual(UNKNOWN);
+    ctx.rep('Idle');
+    expect(ctx.state().axisA).toMatchObject({ mpos: 30, wpos: null, wco: null, rested: false });
+  });
+
+  test('enabling A hot uses $13 observed in this session without querying the board', async () => {
+    const config = {};
+    const ctx = await setup({ config, a: 30, wcoA: 10 });
+    const written = ctx.c.written.slice();
+    config['touch.axisA.enabled'] = true;
+    expect(ctx.state().axisA).toEqual(UNKNOWN);
+    ctx.rep('Idle');
+    expect(ctx.state().axisA).toMatchObject({ mpos: 30, wpos: null, wco: null, rested: false });
+    ctx.rep('Idle', { wco: ctx.wco });
+    expect(ctx.state().axisA).toMatchObject({ wpos: 20, wco: 10 });
+    expect(ctx.c.written).toEqual(written);
+  });
+
+  test('reset while disabled, then enabled before the banner: no unit from the old session', async () => {
+    const config = { ...ON };
+    const ctx = await setup({ config, a: 30, wcoA: 10 });
+    delete config['touch.axisA.enabled'];
+    expect(ctx.state()).not.toHaveProperty('axisA');
+    ctx.rep('Hold:0');
+    const before = ctx.c.written.length;
+    await ctx.req('stop');
+    expect(ctx.c.written.slice(before)).toEqual(['\x18']);
+    expect(ctx.state()).not.toHaveProperty('axisA');
+    config['touch.axisA.enabled'] = true;
+    ctx.say('$13=0'); // Still an answer from the session being reset.
+    ctx.rep('Idle', { wco: ctx.wco });
+    expect(ctx.state().axisA).toEqual(UNKNOWN);
+    ctx.say('Grbl 1.1h [\'$\' for help]');
+    ctx.rep('Idle', { wco: ctx.wco });
+    expect(ctx.state().axisA).toEqual(UNKNOWN);
+    ctx.say('$13=0');
+    ctx.rep('Idle');
+    expect(ctx.state().axisA).toMatchObject({ mpos: 30, wpos: null, wco: null, rested: false });
   });
 
   test('the port closes: nothing is left to show', async () => {
@@ -192,14 +368,32 @@ describe('lot L1: the three states, through the real parser and the real service
   });
 });
 
-// The same session played four times. What the service writes to the board and what it tells
+// Only fields whose source is randomBytes or Date.now() in this session are neutralised.
+// Paths matter: a fingerprint, a filename containing a date, or a bench-clock `since` is data.
+const normaliseSessionState = (state) => {
+  const out = JSON.parse(JSON.stringify(state));
+  const fields = [
+    ['generation'], ['revision'], ['motion', 'lastFrame', 'revision'],
+    ['motion', 'jog', 'since'], ['motion', 'frame', 'since'],
+    ['motion', 'lastJog', 'at'], ['motion', 'lastFrame', 'at']
+  ];
+  fields.forEach((path) => {
+    const parent = path.slice(0, -1).reduce((value, key) => value && value[key], out);
+    const key = path[path.length - 1];
+    if (parent && parent[key] !== undefined && parent[key] !== null) {
+      parent[key] = key === 'at' || key === 'since' ? 0 : 'random';
+    }
+  });
+  return JSON.stringify(out);
+};
+
+// The same session played with and without the setting, for each report shape. What the service
+// writes to the board and what it tells
 // the page must not depend on the fourth value, nor (the `axisA` key apart) on the setting.
 const session = async (options) => {
   const ctx = await setup(options);
   const seen = [];
-  // Identifiers drawn at random for each session (generation, tickets) and wall-clock dates are
-  // not what is compared; the bench clock (ctx.now) is, and stays.
-  const note = () => seen.push(JSON.stringify(ctx.state()).replace(/[0-9a-f]{16,}/g, 'id').replace(/:1[0-9]{12}([,}])/g, ':0$1'));
+  const note = () => seen.push(normaliseSessionState(ctx.state()));
   const moved = async (to) => {
     ctx.ok();
     ctx.gc();
@@ -226,9 +420,28 @@ const session = async (options) => {
   await moved(ctx.m);
   await ctx.tick(3000);
   note();
-  const start = await ctx.codeOf(ctx.confirmed('start'));
+  // A start with the right revision, right after 3 s without a report: refused by a start guard.
+  const beforeRefusedStart = ctx.c.written.slice();
+  const refusedStart = await ctx.codeOf(ctx.confirmed('start', { revision: ctx.state().revision }));
+  expect(refusedStart).toBe('État machine trop ancien : attendre un rapport récent.');
+  expect(ctx.c.written).toEqual(beforeRefusedStart);
+  expect(ctx.state().workflow).toBe('idle');
   note();
-  return { written: ctx.c.written.slice(), seen, refusedAxis, start };
+  // The same start once the machine reports at rest again: accepted, the program is started.
+  // The board answers the cancelled jog line of the framing, then stands at rest.
+  ctx.ok();
+  await ctx.quiet(1000);
+  ctx.rest();
+  await ctx.flush();
+  expect(ctx.state().canStart).toBe(true);
+  note();
+  const beforeStart = ctx.c.written.slice();
+  const start = await ctx.codeOf(ctx.confirmed('start', { revision: ctx.state().revision }));
+  expect(start).toBe(null);
+  expect(ctx.c.written).toEqual(beforeStart.concat('START\n'));
+  expect(ctx.state().workflow).toBe('running');
+  note();
+  return { written: ctx.c.written.slice(), seen, refusedAxis, refusedStart, start };
 };
 // A fourth value that changes at every report.
 const turningA = () => {
@@ -245,6 +458,38 @@ const withoutA = (seen) => seen.map((text) => {
 });
 
 describe('lot L1: nothing changes without the setting, and nothing but the display with it', () => {
+  test('session normalisation preserves fingerprints, date-shaped names and bench times', () => {
+    const state = {
+      generation: '1234567890abcdef',
+      revision: 'abcdef1234567890',
+      fingerprint: '0123456789abcdef'.repeat(4),
+      name: '2026-11-28T12:34:56.000Z.nc',
+      statusObservedAt: 14500,
+      control: { owner: { since: 10000 } },
+      at: 1795869296000,
+      since: 1795869296000,
+      motion: {
+        lastFrame: { revision: 'abcdef1234567890', at: 1795869296000, code: 'ETOUCH_FRAME_STALE' },
+        lastJog: { at: 1795869296000 },
+        frame: { since: 1795869296000 },
+        jog: null
+      }
+    };
+    expect(JSON.parse(normaliseSessionState(state))).toEqual({
+      ...state,
+      generation: 'random',
+      revision: 'random',
+      motion: {
+        lastFrame: { revision: 'random', at: 0, code: 'ETOUCH_FRAME_STALE' },
+        lastJog: { at: 0 },
+        frame: { since: 0 },
+        jog: null
+      }
+    });
+    const changed = { ...state, fingerprint: 'fedcba9876543210'.repeat(4) };
+    expect(normaliseSessionState(changed)).not.toBe(normaliseSessionState(state));
+  });
+
   test('three values, four values at 0, four values that vary: the same bytes written, the same state told', async () => {
     const three = await session({});
     disposeAll();
@@ -252,7 +497,11 @@ describe('lot L1: nothing changes without the setting, and nothing but the displ
     disposeAll();
     const turning = await session({ a: turningA(), wcoA: 3 });
     expect(three.written.length).toBeGreaterThan(4);
-    expect(three.refusedAxis).toBeTruthy();
+    expect(three.refusedAxis).toBe('Axe, sens ou pas invalide (pas : 0,01 / 0,1 / 1 / 10 / 25 / 50 / 100 mm).');
+    // The start guards were really crossed: one refusal that is theirs, then a start accepted.
+    expect(three.refusedStart).toBe('État machine trop ancien : attendre un rapport récent.');
+    expect(three.start).toBe(null);
+    expect(three.written[three.written.length - 1]).toBe('START\n');
     expect(zero).toEqual(three);
     expect(turning).toEqual(three);
     three.seen.forEach((text) => expect(text).not.toContain('axisA'));
@@ -263,12 +512,12 @@ describe('lot L1: nothing changes without the setting, and nothing but the displ
     disposeAll();
     const shown = await session({ config: ON, a: turningA(), wcoA: 3 });
     disposeAll();
+    const zero = await session({ config: ON, a: 0, wcoA: 0 });
+    disposeAll();
     const unknown = await session({ config: ON });
-    expect(shown.written).toEqual(three.written);
-    expect(unknown.written).toEqual(three.written);
-    expect([shown.refusedAxis, shown.start]).toEqual([three.refusedAxis, three.start]);
-    expect(withoutA(shown.seen)).toEqual(three.seen);
-    expect(withoutA(unknown.seen)).toEqual(three.seen);
+    [shown, zero, unknown].forEach((replay) => {
+      expect({ ...replay, seen: withoutA(replay.seen) }).toEqual(three);
+    });
     // Available while reports come; unknown once they stop (the framing left without reports).
     expect(shown.seen.map((text) => JSON.parse(text).axisA.state)).toEqual(expect.arrayContaining(['available', 'unknown']));
     expect(JSON.parse(shown.seen[0]).axisA.state).toBe('available');

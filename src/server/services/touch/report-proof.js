@@ -237,15 +237,37 @@ export const readAxisA = (raw) => {
   return out;
 };
 
-// deps: clock() monotonic ms. The state lives in `r.axisA`, created at the first report read
-// here; the caller drops it (null) when the board restarts.
+// deps: clock() monotonic ms. The state lives in `r.axisA`; the caller drops it (null) when the
+// board restarts. Everything kept was read under one unit and without a gap:
+//   units  what $13 said when the report was read ('mm' for $13=0 read, else 'in' or null). A
+//          report read under another unit than the one before starts from nothing: a position,
+//          an offset or a rest counted under inches or under an unread $13 is never reused.
+//          Nothing is kept at all while the unit is not 'mm'.
+//   seen   the last report given to the tracker. A report it did not see in between (the
+//          setting removed then put back in .cncrc) starts from nothing too.
+//   held   a reset was asked for and its banner has not come: reports show nothing until then.
+// So after $13=0 is read, the machine value needs a new report with A, and the work value a
+// new WCO: in that report or after it, never one received before the first A of the session.
 export const createAxisA = ({ clock }) => {
+  const blank = (units) => ({ units, seen: null, pos: null, still: 0, wco: null });
+
   // Called for every status report, once r.reports counts it, only while the axis is configured.
-  const status = (r, payload) => {
-    const s = r.axisA || (r.axisA = { pos: null, still: 0, wco: null });
+  const status = (r, payload, { units = null, held = false } = {}) => {
+    let s = r.axisA;
+    if (!s || s.units !== units || s.seen !== r.reports - 1) {
+      s = blank(units);
+      r.axisA = s;
+    }
+    s.seen = r.reports;
+    if (units !== 'mm' || held) {
+      s.pos = null;
+      s.still = 0;
+      s.wco = null;
+      return;
+    }
     const rep = readAxisA(payload && payload.raw);
     if (rep.wco !== undefined) {
-      s.wco = rep.wco;
+      s.wco = rep.a === null && !s.pos ? null : rep.wco;
     }
     if (rep.a === null) {
       // A report without A proves nothing about A: 4 → 3 → 4 values is one report at rest, not two.
@@ -257,6 +279,7 @@ export const createAxisA = ({ clock }) => {
     const other = s.wco === null ? null : Math.round((rep.a + sign * s.wco) * 1e6) / 1e6;
     const pos = { report: r.reports, at: clock(), frame: rep.frame, m: rep.frame === 'm' ? rep.a : other, w: rep.frame === 'w' ? rep.a : other };
     // At rest: the previous report carried A too, in the same frame, and says the same value.
+    // The reports say nothing of a held chuck: `rested` is no proof that the axis is held.
     const follows = !!s.pos && s.pos.report === r.reports - 1 && s.pos.frame === pos.frame && Math.abs(s.pos[pos.frame] - rep.a) <= REST_TOLERANCE_MM;
     if (rep.state !== 'Idle') {
       s.still = 0;
@@ -266,18 +289,24 @@ export const createAxisA = ({ clock }) => {
     s.pos = pos;
   };
 
-  // What the page is told. 'available': the last report carried A itself and is recent, and the
-  // reports are in millimetres ($13=0 read: in inches the board scales every axis it reports).
-  // The scale is never qualified here: lot L1 qualifies nothing.
+  // A reset was asked for: nothing known of A is shown from now on.
+  const drop = (r) => {
+    r.axisA = null;
+  };
+
+  // What the page is told. 'available': the last report carried A itself, is recent, was read
+  // under $13=0 and $13 still reads 0 now. The scale is never qualified here: lot L1 qualifies
+  // nothing.
   const view = (r, { reportUnits } = {}) => {
     const s = r.axisA;
     const at = s && s.pos ? s.pos.at : NaN;
-    const fresh = !!s && !!s.pos && s.pos.report === r.reports && Number.isFinite(at) && clock() >= at && clock() - at <= PROOF_MAX_AGE_MS;
-    if (!fresh || reportUnits !== 'mm') {
+    const fresh = !!s && !!s.pos && s.seen === r.reports && s.pos.report === r.reports &&
+      Number.isFinite(at) && clock() >= at && clock() - at <= PROOF_MAX_AGE_MS;
+    if (!fresh || s.units !== 'mm' || reportUnits !== 'mm') {
       return { state: 'unknown', scale: 'unqualified' };
     }
     return { state: 'available', mpos: s.pos.m, wpos: s.pos.w, wco: s.wco, rested: s.still >= 2, scale: 'unqualified' };
   };
 
-  return { status, view };
+  return { status, drop, view };
 };

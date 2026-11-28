@@ -18,6 +18,8 @@ const HALT_MS = 5000;
 // Returns { haltPlan(c) → 'hold' | 'settle' | 'reset' | '', halt(c, plan) }.
 export const createHalt = (deps) => {
   const { clock, controllers, record, later, spindleOn } = deps;
+  // Axis A, lot L1 (display only): told just before a reset is written. Optional.
+  const resetAsked = deps.resetAsked || (() => {});
 
   // CNCjs's forced stop decides from its own copy of the state, refreshed every
   // 250 ms: it sends a feed hold only if that copy says Run and a reset only if
@@ -53,6 +55,7 @@ export const createHalt = (deps) => {
     const r = record(c);
     const startups = r.startups;
     if (plan === 'reset') {
+      resetAsked(c);
       c.command('reset');
       return;
     }
@@ -87,6 +90,7 @@ export const createHalt = (deps) => {
       const door = /^Door/.test(state);
       const doorAtRest = door && [0, 1].includes(Number(s.subState));
       if ((state === 'Hold' && Number(s.subState) !== 1) || doorAtRest || state === 'Idle' || clock() > deadline) {
+        resetAsked(c);
         c.command('reset');
         return;
       }

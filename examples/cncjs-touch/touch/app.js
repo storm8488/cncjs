@@ -196,7 +196,7 @@
   }
   // Axis A, lot L1: the fourth axis under X, Y and Z in the work position card, when the server
   // says it is configured (machine.axisA, .cncrc setting touch.axisA.enabled): the work value,
-  // the machine value, the scale note. Display only: no button, no command. Without the key
+  // the machine value, the scale note and its help. Display only: no button, no command. Without the key
   // nothing is created in the page; a key that goes away hides what was shown.
   var axisRow = null;
   function axisValue(a, kind, fresh) {
@@ -220,6 +220,9 @@
     setText(axisRow.work, 'A ' + axisValue(a, 'wpos', !!machine.fresh));
     setText(axisRow.machine, uiLocale.t('Machine') + ' A ' + axisValue(a, 'mpos', !!machine.fresh));
     setText(axisRow.note, a.scale !== 'qualified' ? uiLocale.t('échelle non vérifiée') : '');
+    // Native help keeps the values on their row; rest reports never prove that the chuck is held.
+    var help = uiLocale.t('Position rapportée par la carte ; orientation réelle du mandrin non vérifiée.');
+    if (axisRow.node.getAttribute('title') !== help) axisRow.node.setAttribute('title', help);
   }
   if (store) disposers.push(store.subscribe(function (state) {
     if(compact)badge('st-server',state.transportConnected?uiLocale.t('Serveur : suivi connecté'):uiLocale.t('Serveur : suivi indisponible'),state.transportConnected?'ok':'warn');

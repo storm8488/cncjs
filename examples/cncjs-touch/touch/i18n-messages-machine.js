@@ -217,5 +217,6 @@
 ['broche commandée, ou vitesse de broche non rapportée, pendant le déplacement', 'spindle commanded on, or spindle speed not reported, during the move', 'husillo activado, o velocidad del husillo no informada, durante el desplazamiento'],
 ['Arrêt broche pendant un palpage : palpage interrompu, réinitialisation de la carte demandée. Vérifiez l’immobilisation et l’arrêt de la broche ; le zéro Z n’est pas réglé.', 'Spindle stop during probing: probing interrupted, board reset requested. Check that the machine and the spindle have stopped; the Z zero is not set.', 'Parada del husillo durante un sondeo: sondeo interrumpido, reinicio de la placa solicitado. Compruebe que la máquina y el husillo se han detenido; el cero Z no está ajustado.'],
 // Axis A, lot L1.
-['échelle non vérifiée', 'scale not checked', 'escala sin comprobar']
+['échelle non vérifiée', 'scale not checked', 'escala sin comprobar'],
+['Position rapportée par la carte ; orientation réelle du mandrin non vérifiée.', 'Position reported by the board; actual chuck orientation not checked.', 'Posición informada por la placa; orientación real del mandril sin comprobar.']
 );

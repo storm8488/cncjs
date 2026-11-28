@@ -398,6 +398,8 @@ export const createBlockProbe = (deps) => {
     config, clock, conflict, controllers, record, later, changed, log, controllerInfo, allSettings, modalWcs,
     probeInput, control, transports, transportActors, zeroZReady, answers, quiet, haltPlan, halt, homingActive, requireCapability, offsetReady, proof
   } = deps;
+  // Axis A, lot L1 (display only): told just before a reset is written. Optional.
+  const resetAsked = deps.resetAsked || (() => {});
 
   // The cycle in progress on a record (also while it is stopping).
   const sessions = new WeakMap();
@@ -648,6 +650,7 @@ export const createBlockProbe = (deps) => {
       if (session.done || session.halted || session.forgotten || !connected(c) || r.startups !== probing.startups) {
         return;
       }
+      resetAsked(c);
       c.command('reset');
       session.halted = true;
       session.haltStartups = r.startups;
