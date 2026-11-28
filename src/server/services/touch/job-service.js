@@ -826,7 +826,10 @@ export const createService = (store, config, clock = monotonic, options = {}) =>
             return false;
           }
           if (data !== null) {
-            axisAConsoleWrite(c, r, data, r.rotaryObserveSettingWrite(data));
+            // Manual gcode/macros are inspected before the Feeder strips comments.
+            // Only actual serial writes feed the fragment accumulator, exactly once.
+            const settingWrite = command === 'gcode' ? hasGrblSettingWrite(data) : r.rotaryObserveSettingWrite(data);
+            axisAConsoleWrite(c, r, data, settingWrite);
           }
           return safe || !watched || !r.aLost;
         };
@@ -1229,6 +1232,8 @@ reason: 'Axe A perdu pendant le programme : arrêt demandé.' });
     }
   });
   const axisAConsoleWrite = (c, r, line, settingWrite = hasGrblSettingWrite(line)) => {
+    // Deliberately conservative for every console/raw path: '$' then '=' anywhere,
+    // or a potential $RST, invalidates both the settings evidence and the A reference.
     if ((axisAEnabled(config) || rotary.active(r)) && settingWrite) {
       rotary.invalidate(r);
       rotary.lose(c, r);

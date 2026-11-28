@@ -137,6 +137,51 @@ describe('L4 programs through the real controller and simulator', () => {
     jest.useRealTimers();
   });
 
+  test.each(['write', 'writeln'].flatMap((route) => ['/$103=10', '((note)$103=10;)'].map((line) => [route, line])))('%s: %s requires $$ and a new A zero before a program can start', async (route, line) => {
+    await ready(INDEX);
+    const mark = written.length;
+    const bytes = line + (route === 'writeln' ? '\n' : '');
+    let atWrite;
+    const write = c.connection.write;
+    c.connection.write = (data) => {
+      if (data === bytes) {
+        const snapshot = state();
+        atWrite = { scale: snapshot.axisA.scale, reference: snapshot.motion.angularReferenceA };
+      }
+      write(data);
+    };
+    c[route](line);
+    await tick(600);
+    await complete(req('verifyOffset'));
+    expect(await until(() => state().workOffset.state === 'proven')).toBe(true);
+    // Exercise the bypass reported in avis 19: a fresh D2 proof, then zero and start,
+    // with no settings read. The simulator's interpretation of these bytes is irrelevant.
+    const zeroError = await confirmed('set-origin-a').then(() => null, (err) => err);
+    const startError = await confirmed('start').then(() => null, (err) => err);
+    expect({ zeroAccepted: zeroError === null, startAccepted: startError === null })
+      .toEqual({ zeroAccepted: false, startAccepted: false });
+    expect(atWrite).toEqual({ scale: 'unqualified', reference: false });
+    expect(state().axisA.scale).toBe('unqualified');
+    expect(state().motion.angularReferenceA).toBe(false);
+    expect(c.workflow.state).toBe('idle');
+    expect(written.slice(mark)).toContain(bytes);
+    expect(written.slice(mark)).not.toContain('$$\n');
+    expect(written.slice(mark).some((data) => INDEX.split('\n').includes(data.trim()))).toBe(false);
+
+    await req('readSettings');
+    expect(await until(() => state().axisA.scale === 'qualified')).toBe(true);
+    expect(written.slice(mark)).toContain('$$\n');
+    await complete(req('verifyOffset'));
+    expect(await until(() => state().workOffset.state === 'proven')).toBe(true);
+    await expect(confirmed('start')).rejects.toMatchObject({ code: 'ETOUCH_START_ROTARY_REFERENCE' });
+    expect(state().motion.angularReferenceA).toBe(false);
+    await confirmed('set-origin-a');
+    expect(state().motion.angularReferenceA).toBe(true);
+    await confirmed('start');
+    expect(c.workflow.state).toBe('running');
+    expect(written.slice(mark)).toContain(INDEX.split('\n')[0] + '\n');
+  });
+
   test.each([
     ['indexing', INDEX, { x: 120, y: 100, z: -15, a: -120 }, 'G54'],
     ['wrapped Aspire shape', WRAPPED, { x: 120, y: 100, z: -15, a: -90 }, 'G54'],

@@ -1,14 +1,20 @@
-// eslint-disable-next-line import/extensions
-import { interpretedGrblLine, parseGrblSentLine } from './grbl-sent-line.js';
-
-// Inspect only: never rewrite the historical serial bytes. Split before stripping comments,
-// since CR and LF finish a Grbl block (including a semicolon comment).
-export const hasGrblSettingWrite = (data) => [].concat(data).some((part) => String(part).split(/[\r\n]/).some((raw) => {
-  const line = interpretedGrblLine(parseGrblSentLine(raw).line);
-  // $J= is a jog, not a persistent setting. All other dollar assignments are treated
-  // conservatively, including numeric settings, $N startup blocks, $I and extensions.
-  return !line.startsWith('$J=') && (/^\$[^=]*=/.test(line) || /^\$RST(?:$|=)/.test(line));
-}));
+// Inspect the whole raw string, never Grbl's interpretation or rewritten serial bytes.
+// Any dollar followed later by '=' is suspect, including comments and separators.
+// Also retain potential $RST resets, even with whitespace/comments between the letters.
+// False positives deliberately require a fresh settings read and a new A zero.
+// Single exemption: a plain jog line ($J= followed only by capital letters, digits, '.',
+// '+', '-' and spaces), which is what Touch and CNCjs emit for every jog; without it each
+// XYZ jog or A step would erase the A settings evidence and the A zero.
+const PLAIN_JOG = /^\s*\$J=[A-Z0-9.+\- ]*$/;
+const suspect = (text) => /\$[\s\S]*=/.test(text) || /\$[\s\S]*r[\s\S]*s[\s\S]*t/i.test(text);
+export const hasGrblSettingWrite = (data) => [].concat(data).some((part) => {
+  const raw = String(part);
+  if (!suspect(raw)) {
+    return false;
+  }
+  const lines = raw.split(/[\r\n]+/).filter((line) => line.trim() !== '');
+  return !(lines.length > 0 && lines.every((line) => PLAIN_JOG.test(line) || !line.includes('$')));
+});
 
 // One instance per physical serial stream, used only at its final write hook. Raw `write`
 // calls may split a dollar assignment anywhere; socket/feeder observers must not feed this
@@ -18,7 +24,9 @@ export const createGrblSettingWriteObserver = () => {
   let block = '';
   let overflow = false;
   return (data) => {
-    let written = false;
+    // Check before interpreting any delimiter/reset/realtime byte in the accumulator:
+    // even "$\n=" or "$\x18=" in a single write must invalidate conservatively.
+    let written = hasGrblSettingWrite(data);
     for (const ch of String(data)) {
       const code = ch.charCodeAt(0);
       if (ch === '\x18') {

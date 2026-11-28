@@ -157,3 +157,38 @@ Les quatre suites ciblées ont réussi **142/142 tests**. Les attentes historiqu
 Fichiers serveur : `lib/Sender.js`, `lib/__tests__/Sender.test.js`, `controllers/Grbl/GrblController.js`, `controllers/Grbl/__tests__/GrblController.test.js`, `services/touch/job-service.js` et `services/touch/__tests__/axis-a-l4-sender.test.js`. Le banc `grbl-simulator/__tests__/axis-a-l4-programs.test.js` et ce rapport sont également complétés.
 
 Traces dans `output/axis-a-l4-avis18/` : `sender-before.log`, `sender-after.log`, `no-a-before.log`, `targeted-after.log`, puis `jest-final.log`, `verify-project-final.log`, `l4-final.log` et `eslint-final.log`. `jest-first-pass.log` conserve le premier passage complet réussi ; le passage final a été relancé après le dernier ajustement de désactivation. Les processus de vérification ont terminé naturellement. Les limites matérielles et essais opérateur décrits plus haut restent applicables.
+
+## Après l'avis 19
+
+28 novembre 2026, correction dans l’arbre `feat/axe-A`, à partir de `47357b4d`, sans commit ni opération d’écriture Git. Aucun réseau `192.168.x.x`, aucun contact machine ni déploiement.
+
+### Invalidation conservatrice des commandes brutes
+
+`grbl-setting-write.js` ne cherche plus à reproduire le nettoyage ou l’interprétation Grbl. Toute chaîne contenant `$` puis, plus loin, `=` est suspecte, quels que soient `/`, les commentaires simples ou imbriqués, `;`, la casse ou les séparateurs internes. Les commandes `$RST`, y compris avec espaces/commentaires intercalés, restent couvertes. Les faux positifs sont intentionnels : commentaires et `$J=` exigent eux aussi une relecture des réglages et un nouveau zéro A.
+
+Le contrôleur inspecte les commandes `gcode` manuelles avant leur découpage et leur nettoyage par le Feeder ; les macros empruntent ce même chemin. La garde du service inspecte également chaque écriture série finale, donc `write`, `writeln` et les autres chemins d’émission. L’accumulateur de fragments n’est alimenté qu’à cette dernière étape. Il conserve son tampon borné, ses limites entre écritures et sa protection en cas de dépassement ; la chaîne entière est contrôlée avant tout traitement des retours à la ligne, resets ou octets temps réel. Ainsi `$\n=` et `$\x18=` dans une même écriture invalident également.
+
+L’invalidation conserve le mécanisme existant : suppression des réglages A suivis et du repérage A ; une nouvelle preuve D2 et une tentative de zéro seules ne suffisent pas. Il faut relire `$$`, puis refaire « Zéro A ici ». Pendant un programme A surveillé, la perte reste verrouillée et demande l’arrêt. Les octets série historiques ne sont pas réécrits.
+
+### Comportement historique sans garde
+
+Quand aucune garde n’est enregistrée, `write()` retrouve son retour historique `undefined`, port ouvert comme fermé. Port fermé, `gcode:resume` reprend le workflow et libère le Sender ; `feeder:start` retire la retenue du Feeder et consomme sa première ligne, comme avant les changements A, sans écriture série. Avec une garde, le retour `false` conserve le refus et les états n’avancent pas. Un refus reste `false` même si la garde se retire pendant son exécution.
+
+### Contre-épreuves
+
+- Matrice console : **64 échecs et 67 réussites avant correction**, puis **131/131 tests réussis**. Elle couvre les deux chaînes de l’avis, `/`, commentaires imbriqués, `;`, minuscules, `$RST`, les séparateurs internes et fragments, via socket, `write`, `writeln`, `gcode`, tableau `gcode` et macro.
+- Vrai service, contrôleur, Sender, parseur et simulateur en mémoire : **4 échecs avant correction**, chacun avec zéro et départ acceptés sans `$$`, pour `/$103=10` et `((note)$103=10;)` par `write` et `writeln`. Après correction : **19/19 tests réussis** sur la suite complète. Les quatre nouveaux cas vérifient l’invalidation avant émission, le refus du zéro et du départ sans `$$`, puis le refus après `$$` tant que le nouveau zéro A n’a pas été fait, enfin le départ accepté.
+- Contrôleur Grbl : **86/86 tests réussis**, dont **6 nouveaux cas** couvrant le retour historique port ouvert, la reprise et le Feeder port fermé avec/sans garde, ainsi que le refus d’une garde qui se retire elle-même. Ce dernier cas a également été reproduit en échec avant correction.
+
+### Vérification finale
+
+| Commande | Résultat |
+|---|---|
+| `npx.cmd jest src/server/services/touch src/server/services/cncengine src/server/api src/server/controllers src/server/lib grbl-simulator --coverage=false` | **103 suites, 3 475 tests réussis**, aucun échec, 0 snapshot ; 95,311 s ; sortie 0 |
+| `node examples/cncjs-touch/verify-project.cjs` | **239/239 contrôles réussis** ; sortie 0 |
+| `node examples/cncjs-touch/test-axis-a-l4.cjs` | **516 contrôles réussis**, FR/EN/ES ; sortie 0 |
+| `npx.cmd eslint` sur les **5 fichiers `src/server` touchés** | **0 erreur, 1 avertissement préexistant** `dot-notation` sur `$13` dans `GrblController.js:775` ; sortie 0 |
+
+Fichiers serveur : `lib/grbl-setting-write.js`, `controllers/Grbl/GrblController.js`, `controllers/Grbl/__tests__/GrblController.test.js`, `services/touch/job-service.js` et `services/touch/__tests__/axis-a-l4-console-writes.test.js`. Le banc `grbl-simulator/__tests__/axis-a-l4-programs.test.js` et ce rapport sont également complétés. Le contrôle ESLint supplémentaire du fichier simulateur, hors périmètre serveur demandé, relève 18 erreurs de style préexistantes, aucune dans les lignes ajoutées ; aucun reformatage global n’a été effectué.
+
+Traces dans `output/axis-a-l4-avis19/` : `console-before.log`, `console-after.log`, `console-simulator-before.log`, `console-simulator-after.log`, `jest-final.log`, `verify-project-final.log`, `l4-final.log` et `eslint-final.log`. `jest-first-pass.log` conserve le premier passage complet réussi (3 474 tests) ; le passage final inclut aussi le test de retrait de garde pendant un refus. Les processus de vérification ont terminé naturellement. Les limites matérielles et essais opérateur décrits plus haut restent applicables.

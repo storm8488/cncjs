@@ -26,11 +26,18 @@ const reread = async (b) => {
   await b.quiet(100, 'Idle', { wco: b.wco });
 };
 
+const ambiguousWrites = [
+  '/$103=10', '((note)$103=10;)', '/((note)$n0=g91;)',
+  '(note $103=10)', '; $rst=*', '$j=g91 a1 f60', '$J=G91 A1 F60 ($1=25)',
+  '(note) $ $ ; $1=25', '$\n=', '$\r=', '$\x18='
+];
+
 describe('L4 console settings writes require both a fresh $$ reading and a new A zero', () => {
   test.each([
     '$1 0 3=10', '(note)$1=25', '$ R S T = $', '$RST=#', '$RST=*',
     '$N0=G91', '(note)$ n 1 = G90', '$I=build', '$AUX/setting=1',
-    '$$\r(note)$1=25', '; $103=10\n(note)$1=25', '$1=25'
+    '$$\r(note)$1=25', '; $103=10\n(note)$1=25', '$1=25',
+    ...ambiguousWrites, '$RST', '/((note)$ r s t;)'
   ])('%s cannot recover through a new offset proof and zero alone', async (line) => {
     const b = await board();
     b.service.socketCommand('TEST', false, line);
@@ -51,11 +58,28 @@ describe('L4 console settings writes require both a fresh $$ reading and a new A
     expect(b.c.written).toContain('START\n');
   });
 
-  test.each(['$$', '$G', '$#', '$I', '$N', '$J=G91 A1 F60', '(note) $ $ ; $1=25', '(note $103=10)', '; $RST=*'])('%s is a query or comment, not a settings write', async (line) => {
+  test.each(['$$', '$G', '$#', '$I', '$N', '(note)', '; note', '= before $'])('%s has no potential settings write', async (line) => {
     const b = await board();
     b.service.socketCommand('TEST', false, line);
     await prove(b);
     await b.zero();
+    await b.start();
+    expect(b.c.written).toContain('START\n');
+  });
+
+  // A plain jog (Touch's own XYZ jogs and A steps, CNCjs jogs) is not a settings write:
+  // it must not erase the settings evidence or the A zero acquired just before.
+  test.each(['$J=G91 G21 A-1 F720', '$J=G91G21X-10F500', '$J=G91 G21 X10 Y-5.5 F3000'])('%s after the A zero keeps the reference', async (line) => {
+    const b = await board();
+    await prove(b);
+    await b.zero();
+    expect(b.state().motion.angularReferenceA).toBe(true);
+    b.service.socketCommand('TEST', false, line);
+    expect(b.state().motion.angularReferenceA).toBe(true);
+    // The console write still asks for a new offset proof (historical D2 rule), but
+    // neither a $$ re-read nor a new A zero.
+    await prove(b);
+    expect(b.state().motion.angularReferenceA).toBe(true);
     await b.start();
     expect(b.c.written).toContain('START\n');
   });
@@ -115,7 +139,24 @@ describe('L4 settings invalidation before the real controller emission', () => {
     expect(state().axisA.scale).toBe('unqualified');
   });
 
-  test.each(['$$', '$I', '$N', '$J=G91 A1 F60', '(note $103=10)', '; $RST=*'])('%s keeps settings through the raw controller path', (line) => {
+  test.each(routes.flatMap((route) => ambiguousWrites.map((line) => [route, line])))('%s: ambiguous raw input %s invalidates even if later stripped', (route, line) => {
+    ready();
+    if (route === 'write' || route === 'writeln') {
+      c[route](line);
+      expect(atWrite).toEqual([{ data: line + (route === 'writeln' ? '\n' : ''), scale: 'unqualified' }]);
+    } else if (route === 'macro') {
+      jest.spyOn(controllerConfig, 'get').mockImplementation((key, fallback) => (key === 'macros' ? [{ id: 'ambiguous-write', content: line }] : fallback));
+      c.command('macro:run', 'ambiguous-write');
+    } else {
+      c.command('gcode', route === 'gcode-array' ? [line] : line);
+    }
+    // The Feeder may strip the whole line, but no emitted byte precedes invalidation.
+    expect(atWrite.every((entry) => entry.scale === 'unqualified')).toBe(true);
+    expect(state().axisA.scale).toBe('unqualified');
+    expect(state().motion.angularReferenceA).toBe(false);
+  });
+
+  test.each(['$$', '$I', '$N', '(note)', '; note', '= before $'])('%s keeps settings through the raw controller path', (line) => {
     ready();
     c.writeln(line);
     expect(atWrite).toEqual([{ data: line + '\n', scale: 'qualified' }]);
@@ -128,7 +169,9 @@ describe('L4 settings invalidation before the real controller emission', () => {
     [['$ R', ' S T = *\n']],
     [['(note)$', 'I=build\n']],
     [['$1', '?', '!', '~', '\x91', '\x85', '0\0 3=10\n']],
-    [['; note\r$1 ', '0 3=10\n']]
+    [['; note\r$1 ', '0 3=10\n']],
+    [['/$1', '03=10\n']], [['((note)$103', '=10;)\n']],
+    [['$J', '=G91 A1 F60 ($1=25)\n']], [['; note $103', '=10\n']]
   ])('fragmented raw writes %j invalidate before the final fragment is sent', (parts) => {
     ready();
     parts.slice(0, -1).forEach((part) => c.write(part));
@@ -140,10 +183,9 @@ describe('L4 settings invalidation before the real controller emission', () => {
   });
 
   test.each([
-    [['$', '$\n']], [['(note)$', 'G\n']], [['$J', '=G91 A1 F60\n']],
-    [['; note $103', '=10\n']], [['$1 ', '\x18', '0 3=10\n']],
+    [['$', '$\n']], [['(note)$', 'G\n']], [['$1 ', '\x18', '0 3=10\n']],
     [['$1\n', '0 3=10\n']], [['$1\r', '0 3=10\n']]
-  ])('fragmented queries, comments and reset boundaries %j preserve settings', (parts) => {
+  ])('fragmented queries and reset boundaries %j preserve settings', (parts) => {
     ready();
     parts.forEach((part) => c.write(part));
     expect(atWrite.map((entry) => entry.data)).toEqual(parts);

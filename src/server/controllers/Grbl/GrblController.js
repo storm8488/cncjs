@@ -1637,6 +1637,11 @@ class GrblController {
         },
         'gcode': () => {
           const [commands, context] = args;
+          // Inspect manual commands before splitting/stripping their raw text. Loaded
+          // programs use the Sender; only final serial writes accumulate fragments.
+          if (!this.allowsWrite(commands, 'gcode')) {
+            return;
+          }
           const data = ensureArray(commands)
             .join('\n')
             .split(/\r?\n/)
@@ -2014,7 +2019,9 @@ class GrblController {
       // Assertion check
       if (this.isClose()) {
         log.error(`Serial port "${this.options.port}" is not accessible`);
-        return false;
+        // Preserve the historical return value and workflow transitions when
+        // no owner has installed a write guard (in particular, without axis A).
+        return this.writeGuards.size > 0 ? false : undefined;
       }
 
       const cmd = data.trim();
@@ -2029,7 +2036,9 @@ class GrblController {
       if (written) {
         log.silly(`> ${data}`);
       }
-      return written;
+      // A guard may remove itself while refusing: its refusal must still reach
+      // callers so they do not advance the workflow or feeder after that write.
+      return written === false || this.writeGuards.size > 0 ? written : undefined;
     }
 
     writeln(data, context) {
