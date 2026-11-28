@@ -32,6 +32,8 @@ import { createPlateProbe } from './plate-probe.js';
 // eslint-disable-next-line import/extensions
 import { createBlockProbe, blockParams } from './block-probe.js';
 // eslint-disable-next-line import/extensions
+import { createAxisASequence } from './axis-a-sequence.js';
+// eslint-disable-next-line import/extensions
 import { createSystemCommands } from './system-command.js';
 // eslint-disable-next-line import/extensions
 import { createWorkOffset } from './work-offset.js';
@@ -202,7 +204,7 @@ const monotonic = () => performance.now();
 // else; a touch client that identifies itself claims a free port with them.
 // `machine`: type of machine and laser framing (PROFILES-CONTRACT §2, §4).
 // `verifyOffset`: the proof of the work offset (D2, work-offset.js) starts again.
-const GUARDED_ACTIONS = ['load', 'prepare', 'start', 'resume', 'macro', 'override', 'unlock', 'home', 'spindle', 'zeroZ', 'blockProbe', 'readSettings', 'set-origin', 'machine', 'verifyOffset'];
+const GUARDED_ACTIONS = ['load', 'prepare', 'start', 'resume', 'macro', 'override', 'unlock', 'home', 'spindle', 'zeroZ', 'blockProbe', 'readSettings', 'set-origin', 'set-origin-a', 'machine', 'verifyOffset'];
 
 // Real moves (F1, motion.js): every `motion` operation is guarded like the
 // actions above, except `jog-stop`, which is free for everyone like Stop.
@@ -268,10 +270,25 @@ export const createService = (store, config, clock = monotonic, options = {}) =>
     }
     axisAConfigured = enabled;
   };
-  // Only $13 actually received in this session, never GrblRunner's cache across a banner.
+  // At record creation the controller belongs to this port opening: its settings may already
+  // have been read by CNCjs. After any observed banner only a newly received $13 counts.
   // Observe this even while display is disabled, so enabling it needs no extra board query.
   const axisAUnits = new WeakMap();
   const axisAResetAt = new WeakMap();
+  const axisAReadSettings = new WeakMap();
+  const axisASettings = (c, r) => axisAReadSettings.get(r) || {};
+  const axisAView = (c, r) => {
+    const view = axisA.view(r, { reportUnits: reportUnitsOf(c), held: axisAResetAt.get(r) === r.startups });
+    const read = axisASettings(c, r).$103;
+    const qualified = config.get('touch.axisA.qualified103');
+    if (view.state === 'available' && typeof qualified === 'number' && Number.isFinite(qualified) && qualified > 0 &&
+        read !== undefined && String(read).trim() !== '' && Number.isFinite(Number(read)) && Number(read) > 0 &&
+        Math.abs(Number(read) - qualified) <= 0.001 + 1e-9) {
+      view.scale = 'qualified';
+    }
+    return view;
+  };
+  const axisASequence = createAxisASequence({ config, axisAView, conflict });
   // A reset this service asks for (0x18): what is known of A is dropped at once and stays unknown
   // until the banner of the restart (r.startups then moves on). Called just before the reset is
   // written; only private display state changes here, with no command or timer added. The
@@ -280,6 +297,7 @@ export const createService = (store, config, clock = monotonic, options = {}) =>
     const r = records.get(c);
     if (r) {
       axisAUnits.delete(r);
+      axisAReadSettings.delete(r);
       axisAResetAt.set(r, r.startups);
       axisA.drop(r);
     }
@@ -389,8 +407,12 @@ export const createService = (store, config, clock = monotonic, options = {}) =>
         generation: crypto.randomBytes(12).toString('hex')
       };
       proof.init(r);
+      axisAUnits.set(r, reportUnitsOf(c));
+      // Same connection bootstrap as $13; a banner below clears this separate provenance.
+      axisAReadSettings.set(r, { ...allSettings(c) });
       // D2: whether the work offset the board applies is proven equal to `$#` (work-offset.js).
       r.offset = workOffsetOf({
+        axisAEnabled: () => axisAEnabled(config),
         c,
         r,
         clock,
@@ -471,6 +493,7 @@ export const createService = (store, config, clock = monotonic, options = {}) =>
           r.homing = null;
         }
         if (/^Alarm/.test(active)) {
+          r.angularReferenceA = false;
           // An Alarm state without its ALARM:n line (a board restarted unseen, locked by $22=1 at
           // MPos 0,0,0): the position may be lost, as after r.alarmed. A full $H of the PC sent in
           // Alarm keeps its intention (foreignHome): its cycle comes next.
@@ -525,6 +548,7 @@ export const createService = (store, config, clock = monotonic, options = {}) =>
         changed();
       };
       r.alarmed = (res) => {
+        r.angularReferenceA = false;
         r.alarm = grblCode(res);
         r.lastAlarm = { code: r.alarm, at: Date.now(), restarted: false };
         r.homing = null;
@@ -569,6 +593,7 @@ export const createService = (store, config, clock = monotonic, options = {}) =>
         proof.init(r);
         axisA.drop(r);
         axisAUnits.delete(r);
+        axisAReadSettings.delete(r);
         // A Home state seen before the restart says nothing about the new session.
         r.sawHome = false;
         r.startups += 1;
@@ -627,7 +652,13 @@ export const createService = (store, config, clock = monotonic, options = {}) =>
         changed();
       };
       r.axisASetting = (payload) => {
-        if (!payload || payload.name !== '$13' || axisAResetAt.get(r) === r.startups) {
+        if (!payload || axisAResetAt.get(r) === r.startups) {
+          return;
+        }
+        if (['$13', '$20', '$103', '$113', '$133'].includes(payload.name)) {
+          axisAReadSettings.set(r, { ...axisASettings(c, r), [payload.name]: allSettings(c)[payload.name] });
+        }
+        if (payload.name !== '$13') {
           return;
         }
         const units = reportUnitsOf(c);
@@ -814,6 +845,7 @@ export const createService = (store, config, clock = monotonic, options = {}) =>
   };
 
   const remove = (c, r) => {
+    r.angularReferenceA = false;
     endSettingsRead(r);
     records.delete(c);
     moves.forget(c, r);
@@ -1473,6 +1505,7 @@ export const createService = (store, config, clock = monotonic, options = {}) =>
   // Z zero with a touch plate, and the tracking of Grbl's answers to the
   // lines the service sends itself: see plate-probe.js.
   const plateProbe = createPlateProbe({
+    axisASequence,
     resetAsked,
     config,
     clock,
@@ -1508,11 +1541,16 @@ export const createService = (store, config, clock = monotonic, options = {}) =>
     referenceReady(c);
     // G38.2 Z… in work coordinates (D2).
     offsetReady(c);
+    // A extends the sequence guard only after all existing XYZ guards have passed.
+    axisASequence.ready(c, record(c));
   };
 
   // Real jogging and work origins (F1): experimental, disabled unless .cncrc
   // has touch.motion.enabled: true (see motion.js).
   const moves = createMotion({
+    axisASettings,
+    axisASequence,
+    axisAView,
     config,
     clock,
     conflict,
@@ -1540,6 +1578,7 @@ export const createService = (store, config, clock = monotonic, options = {}) =>
 
   // Real probing at the corner block, Z / X / Y / XYZ: see block-probe.js.
   const blockProbe = createBlockProbe({
+    axisASequence,
     resetAsked,
     config,
     clock,
@@ -1634,7 +1673,8 @@ export const createService = (store, config, clock = monotonic, options = {}) =>
       run: blockProbe.run
     },
     // Work origin at the current position (F1, motion.js).
-    'set-origin': moves.originOperation
+    'set-origin': moves.originOperation,
+    'set-origin-a': moves.originAOperation
   };
 
   // Runs a guard and returns its failure message, or '' when it passes. With `refusals`
@@ -1768,7 +1808,7 @@ export const createService = (store, config, clock = monotonic, options = {}) =>
       statusObservedAt: r.seen,
       coordinates,
       // Axis A, lot L1: the key exists only with the .cncrc setting touch.axisA.enabled.
-      ...(axisAEnabled(config) ? { axisA: axisA.view(r, { reportUnits, held: axisAResetAt.get(r) === r.startups }) } : {}),
+      ...(axisAEnabled(config) ? { axisA: axisAView(c, r) } : {}),
       settings,
       fresh: age !== null && age <= MAX_REPORT_AGE_MS,
       name: sender.name || '',
@@ -2199,7 +2239,11 @@ export const createService = (store, config, clock = monotonic, options = {}) =>
     };
   };
   // The machine kind chooses the plan: a declared laser frames at its height, anything else in the air.
-  const planFor = (c, r, feed) => (profileOf(c, r).kind === 'laser' ? framePlan : cncFramePlan)(c, r, feed);
+  const planFor = (c, r, feed) => {
+    const plan = (profileOf(c, r).kind === 'laser' ? framePlan : cncFramePlan)(c, r, feed);
+    axisASequence.ready(c, r);
+    return plan;
+  };
 
   const MACHINE_OPERATIONS = ['set-kind', 'forget', 'frame-prepare', 'frame'];
 
@@ -2381,7 +2425,7 @@ export const createService = (store, config, clock = monotonic, options = {}) =>
       return machineAction(c, r, body, actor);
     }
 
-    if (['prepare', 'start', 'resume', 'macro', 'override', 'unlock', 'home', 'spindle', 'zeroZ', 'blockProbe', 'readSettings', 'set-origin', 'verifyOffset'].includes(a) ||
+    if (['prepare', 'start', 'resume', 'macro', 'override', 'unlock', 'home', 'spindle', 'zeroZ', 'blockProbe', 'readSettings', 'set-origin', 'set-origin-a', 'verifyOffset'].includes(a) ||
         (guarded(body) && a === 'motion')) {
       if (typeof body.generation !== 'string' || body.generation !== r.generation) {
         throw conflict('Le contrôleur a changé ou son identité manque. Choisissez-le à nouveau.');
@@ -2393,6 +2437,13 @@ export const createService = (store, config, clock = monotonic, options = {}) =>
     const stopping = ['pause', 'stop', 'spindleStop'].includes(a) || (a === 'motion' && body.operation === 'jog-stop');
     // A stop ends the D2 transaction where it is: nothing more is written by it.
     if (stopping) {
+      if (r.originACancel) {
+        r.originACancel();
+        r.ticket = null;
+        if (a !== 'spindleStop') {
+          return { message: 'Vérification du zéro A interrompue. Vérifiez la position A avant de continuer.' };
+        }
+      }
       r.offset.cancel();
       if (r.frameStarting) {
         r.frameStarting.cancelled = true;
@@ -2443,7 +2494,7 @@ export const createService = (store, config, clock = monotonic, options = {}) =>
     }
 
     if (a === 'prepare') {
-      if (!['start', 'resume', 'macro', 'unlock', 'home', 'spindle', 'zeroZ', 'blockProbe', 'set-origin'].includes(body.operation)) {
+      if (!['start', 'resume', 'macro', 'unlock', 'home', 'spindle', 'zeroZ', 'blockProbe', 'set-origin', 'set-origin-a'].includes(body.operation)) {
         throw conflict('Action invalide.');
       }
       // D1: the second, deliberate gesture of a start proven outside the travel, for a start only.
@@ -2923,7 +2974,8 @@ export const createService = (store, config, clock = monotonic, options = {}) =>
         feeder.queue, feeder.pending,
         r ? [r.loading, r.seen === null, r.modalSeen === null, r.wcs, r.ticket && r.ticket.nonce, r.firmware, r.startups, r.alarm, r.stall && r.stall.since,
           idOf(r.toolChange), r.lastStop && r.lastStop.line, idOf(r.probing), idOf(r.zeroZ), idOf(r.blockProbe), r.homing && r.homing.since, moves.signature(r),
-          idOf(r.lastAlarm), idOf(r.frameStarting), r.frameStarting && r.frameStarting.cancelled, r.offset.signature()].join(',') : '',
+          idOf(r.lastAlarm), idOf(r.frameStarting), r.frameStarting && r.frameStarting.cancelled, r.offset.signature(),
+          ...(axisAEnabled(config) ? [r.originChecking === true, r.angularReferenceA === true] : [])].join(',') : '',
         j ? [idOf(j), j.started, j.stopped, j.finishedAt, j.errors].join(',') : ''
       ].join(';');
     }).join('|');
@@ -3058,6 +3110,9 @@ export const createService = (store, config, clock = monotonic, options = {}) =>
     const r = c && records.get(c);
     if (!r) {
       return;
+    }
+    if (r.originACancel) {
+      r.originACancel();
     }
     r.offset.cancel();
     if (r.frameStarting) {

@@ -1,7 +1,7 @@
 /* eslint-env jest */
 /* eslint-disable no-await-in-loop */
 // Axis A, lot L1 (examples/cncjs-touch/design/axe-a/AXE-A-CONCEPTION.md): the fourth value of the
-// status reports is shown, nothing else. Three states: no setting (nothing exists), setting on
+// status reports is shown. Three states: no setting (nothing exists), setting on
 // and A unknown, setting on and A available. Every report is a line read by the real parser
 // (bench of lot C1); the service is the real one.
 import { readAxisA, readStatus, createAxisA, axisAEnabled, PROOF_MAX_AGE_MS } from '../report-proof';
@@ -14,6 +14,34 @@ afterEach(disposeAll);
 
 const ON = { 'touch.axisA.enabled': true };
 const UNKNOWN = { state: 'unknown', scale: 'unqualified' };
+
+// Closed list of L1/L2/L3 additions. Existing XYZ reasons/refusals are never removed.
+const AXIS_A_ADDED_SNAPSHOT_PATHS = [
+  'axisA',
+  'motion.angularReferenceA',
+  'motion.canJogA',
+  'motion.jogAReason',
+  'motion.jogAFeed',
+  'motion.jogALimits',
+  'motion.canSetOriginA',
+  'motion.setOriginAReason',
+  'motion.refusals.jogA',
+  'motion.refusals.setOriginA'
+];
+const removeAxisAFields = (state) => {
+  AXIS_A_ADDED_SNAPSHOT_PATHS.forEach((path) => {
+    const keys = path.split('.');
+    const parent = keys.slice(0, -1).reduce((value, key) => value && value[key], state);
+    if (parent) {
+      delete parent[keys[keys.length - 1]];
+    }
+  });
+  // L2/L3 introduce this container; preserve it if any unlisted refusal remains.
+  if (state.motion && state.motion.refusals && Object.keys(state.motion.refusals).length === 0) {
+    delete state.motion.refusals;
+  }
+  return state;
+};
 
 describe('lot L1: the fourth number of a raw status line', () => {
   test.each([
@@ -397,9 +425,16 @@ const normaliseSessionState = (state) => {
 
 // The same session played with and without the setting, for each report shape. What the service
 // writes to the board and what it tells
-// the page must not depend on the fourth value, nor (the `axisA` key apart) on the setting.
+// the page must not depend on the fourth value without the setting. With it, A must be
+// confirmed for sequences; only the closed list of added A fields is removed for comparison.
 const session = async (options) => {
   const ctx = await setup(options);
+  const chronology = [];
+  const command = ctx.c.command;
+  ctx.c.command = (name, ...args) => {
+    chronology.push({ name, at: ctx.now });
+    return command(name, ...args);
+  };
   const seen = [];
   const note = () => seen.push(normaliseSessionState(ctx.state()));
   const moved = async (to) => {
@@ -416,7 +451,8 @@ const session = async (options) => {
   await moved([-90, -100, -60]);
   await ctx.jog(1, 'Z', -1);
   await moved([-90, -100, -61]);
-  const refusedAxis = await ctx.codeOf(ctx.jog(1, 'A', 1));
+  // A is supported by L3; B remains unsupported with either setting.
+  const refusedAxis = await ctx.codeOf(ctx.jog(1, 'B', 1));
   const hold = await ctx.hold('Y', 1);
   ctx.ok();
   ctx.rep('Jog');
@@ -449,7 +485,7 @@ const session = async (options) => {
   expect(ctx.c.written).toEqual(beforeStart.concat('START\n'));
   expect(ctx.state().workflow).toBe('running');
   note();
-  return { written: ctx.c.written.slice(), seen, refusedAxis, refusedStart, start };
+  return { written: ctx.c.written.slice(), chronology, at: ctx.now, seen, refusedAxis, refusedStart, start };
 };
 // A fourth value that changes at every report.
 const turningA = () => {
@@ -461,11 +497,11 @@ const turningA = () => {
 };
 const withoutA = (seen) => seen.map((text) => {
   const state = JSON.parse(text);
-  delete state.axisA;
+  removeAxisAFields(state);
   return JSON.stringify(state);
 });
 
-describe('lot L1: nothing changes without the setting, and nothing but the display with it', () => {
+describe('lot L1 through L3: unchanged XYZ replay apart from the explicit A additions', () => {
   test('session normalisation preserves fingerprints, date-shaped names and bench times', () => {
     const state = {
       generation: '1234567890abcdef',
@@ -515,21 +551,45 @@ describe('lot L1: nothing changes without the setting, and nothing but the displ
     three.seen.forEach((text) => expect(text).not.toContain('axisA'));
   });
 
-  test('with the setting: the same bytes written, the same decisions, the state differs by the axisA key only', async () => {
+  test('with confirmed A: the same bytes, chronology and decisions, apart from the closed list of A fields', async () => {
     const three = await session({});
     disposeAll();
-    const shown = await session({ config: ON, a: turningA(), wcoA: 3 });
+    const shown = await session({ config: ON, a: 30, wcoA: 3 });
     disposeAll();
     const zero = await session({ config: ON, a: 0, wcoA: 0 });
-    disposeAll();
-    const unknown = await session({ config: ON });
-    [shown, zero, unknown].forEach((replay) => {
-      expect({ ...replay, seen: withoutA(replay.seen) }).toEqual(three);
+    [shown, zero].forEach((replay) => {
+      expect({ ...replay, seen: withoutA(replay.seen) }).toStrictEqual(three);
     });
     // Available while reports come; unknown once they stop (the framing left without reports).
     expect(shown.seen.map((text) => JSON.parse(text).axisA.state)).toEqual(expect.arrayContaining(['available', 'unknown']));
     expect(JSON.parse(shown.seen[0]).axisA.state).toBe('available');
-    unknown.seen.forEach((text) => expect(JSON.parse(text).axisA).toEqual(UNKNOWN));
+  });
+
+  test.each(['unknown', 'turning'])('with %s A: only the explicit sequence refusals change, without a write or delay', async (mode) => {
+    const baselineCtx = await setup({});
+    await baselineCtx.load();
+    const expected = removeAxisAFields(JSON.parse(normaliseSessionState(baselineCtx.state())));
+    expect(expected.canFrame).toBe(true);
+    expect(expected.canZeroZ).toBe(true);
+    expect(expected.canBlockProbe).toBe(false);
+    disposeAll();
+    const ctx = await setup({ config: ON, ...(mode === 'turning' ? { a: turningA(), wcoA: 3 } : {}) });
+    await ctx.load();
+    const refusal = { code: 'ETOUCH_AXIS_A_SEQUENCE', params: {} };
+    const message = 'Position A non confirmée : attendez deux rapports au repos avec A avant le palpage ou le cadrage.';
+    expect(removeAxisAFields(JSON.parse(normaliseSessionState(ctx.state())))).toStrictEqual({
+      ...expected,
+      canFrame: false,
+      frameReason: message,
+      canZeroZ: false,
+      zeroZReason: message,
+      refusals: { ...expected.refusals, frame: refusal, zeroZ: refusal }
+    });
+    const before = { written: ctx.c.written.slice(), at: ctx.now };
+    expect(await ctx.codeOf(ctx.frame())).toBe(refusal.code);
+    expect(await ctx.codeOf(ctx.req('prepare', { operation: 'zeroZ', thickness: 10, search: 10 }))).toBe(refusal.code);
+    expect(await ctx.codeOf(ctx.jog(1, 'A', 1))).toBe(mode === 'unknown' ? 'ETOUCH_AXIS_A_UNKNOWN' : 'ETOUCH_AXIS_A_REST');
+    expect({ written: ctx.c.written.slice(), at: ctx.now }).toStrictEqual(before);
   });
 
   test('the program analysers give what they gave before lot L0', () => {

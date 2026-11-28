@@ -31,6 +31,7 @@
   var DISABLED='Déplacements réels non activés : validation matérielle supervisée requise (voir HANDOFF.md).';
   var machine=null,connected=false,pilot=null,received=null,observedAt=null,lastJogAt=null,first=true;
   var mode='step',step=1,feed=250,hold=null,stepping=null,quietUntil=0;
+  var stepA=1;
   var ticket=null,originBusy=false,last=null,dialog=null,restore=null,returnTo=null,clock=null,disposed=false,seq=0;
   // The arrows pressed in « Continu » (one per button, several fingers): the click that may follow
   // each release never sends a step.
@@ -136,12 +137,24 @@
   }
   function jogReason(){var g=common();if(g)return g;var m=motion();return m.canJog===true?'':codedReason('jog',m.jogReason)||t('Déplacement indisponible.');}
   function axisReason(axis){var m=motion();return mode==='hold'&&m&&m.continuousReason&&m.continuousReason[axis]?reasonText(m.continuousReason[axis]):'';}
-  function moveReason(axis){return jogReason()||ours()||axisReason(axis);}
+  function moveReason(axis){return (axis==='A'?axisJogReason():jogReason())||ours()||(axis==='A'?'':axisReason(axis));}
+  function axisJogReason(){
+    var g=common();if(g)return g;
+    var m=motion();return machine.axisA&&m&&m.canJogA===true?'':codedReason('jogA',m&&m.jogAReason)||t('Déplacement A indisponible.');
+  }
+  function axisStepReason(direction){
+    var why=moveReason('A');if(why)return why;
+    var m=motion(),a=machine.axisA,limits=m&&m.jogALimits;
+    // Presentation only, from the server's limits. The server rechecks immediately before sending.
+    if(limits&&typeof a.mpos==='number'&&(a.mpos+direction*stepA<limits.low||a.mpos+direction*stepA>limits.high))return uiLocale.format?uiLocale.format('ETOUCH_AXIS_A_OUTSIDE',{},''):t('Pas A hors course.');
+    return '';
+  }
   function codedReason(operation, fallback){
-    var r=machine&&machine.refusals&&machine.refusals[operation];
+    var r=machine&&machine.refusals&&machine.refusals[operation]||motion()&&motion().refusals&&motion().refusals[operation];
     return r&&uiLocale.format?uiLocale.format(r.code,r.params,fallback):reasonText(fallback);
   }
   function originReason(at,axis){
+    if(axis==='A')return axisOriginState()||ours();
     var why=originState()||ours();if(why||at!=='machine')return why;
     if(!machine||machine.homed!==true||machine.referenceLost)return t('Origine machine pas prise.');
     var o=machine.workOffset;if(!o||o.state!=='proven')return presented({code:o&&o.code||'ETOUCH_OFFSET_UNCONFIRMED'}).phrase;
@@ -150,6 +163,7 @@
   function presented(error){return window.cncRefus?window.cncRefus.lire(error):{phrase:error.message||t('Action refusée.'),remedes:['details'],details:{brut:error}};}
   function showRefusal(error){if(sheetShown())return;if(window.cncSeance)window.cncSeance.refuser(error);}
   function originError(at,axis){
+    if(axis==='A')return machine&&machine.refusals&&machine.refusals.setOriginA||motion()&&motion().refusals&&motion().refusals.setOriginA||{message:axisOriginState()};
     if(at==='machine'&&machine&&(machine.homed!==true||machine.referenceLost))return {code:'ETOUCH_ORIGIN_NOT_HOMED'};
     if(at==='machine'&&machine&&(!machine.workOffset||machine.workOffset.state!=='proven'))return {code:machine.workOffset&&machine.workOffset.code||'ETOUCH_OFFSET_UNCONFIRMED'};
     if(at==='machine'&&machineRefusals[axis])return machineRefusals[axis].error;
@@ -162,12 +176,18 @@
     var m=motion();if(m.canSetOrigin!==true)return codedReason('setOrigin',m.setOriginReason)||t('Origine de travail indisponible.');
     return '';
   }
+  function axisOriginState(){
+    var g=common();if(g)return g;
+    var m=motion();
+    if(!machine.axisA||!m||m.canSetOriginA!==true)return codedReason('setOriginA',m&&m.setOriginAReason)||t('Zéro A indisponible.');
+    return '';
+  }
 
   // ---- What was asked and what the server answered (#jog-feedback) ----
   function tell(text,state){last={text:text,state:state||'',key:originKey()};render();}
   function refusal(e){
     if(e&&e.uncertain)return t('Sans réponse du serveur : vérifiez la position avant de continuer.');
-    if(e&&(e.control||e.code)){showRefusal(e);return String(e.message||'');}
+    if(e&&(e.control||e.code)){showRefusal(e);return /^ETOUCH_(ORIGIN_A|AXIS_A)_/.test(e.code)&&uiLocale.format?uiLocale.format(e.code,e.params,e.message):String(e.message||'');}
     return t('Refusé : ')+reasonText(e&&e.message?e.message:t('raison inconnue'));
   }
 
@@ -254,15 +274,18 @@
   function tapStep(b){
     // The click after a press begun in « Continu » (the mode changed meanwhile): never a step.
     var held=downHold.indexOf(b);if(held>=0){downHold.splice(held,1);return;}
-    if(mode!=='step'||hold||stepping||now()<quietUntil||!usable(b))return;
+    var rotary=b.getAttribute('data-axis')==='A';
+    if(!rotary&&mode!=='step'||hold||stepping||now()<quietUntil||!usable(b))return;
     var axis=b.getAttribute('data-axis'),direction=Number(b.getAttribute('data-dir'));
-    if(AXES.indexOf(axis)<0||(direction!==1&&direction!==-1))return;
-    var why=moveReason(axis);if(why){tell(why,'failed');return;}
+    if(!rotary&&AXES.indexOf(axis)<0||(direction!==1&&direction!==-1))return;
+    var why=rotary?axisStepReason(direction):moveReason(axis);if(why){tell(why,'failed');return;}
     stopWait=null;
-    var s={port:machine.port,step:step,feed:feed,label:axis+dir(direction)+' · '+step+' mm · '+feed+' mm/min : ',answered:false,stopped:false,until:0};
+    var chosenStep=rotary?stepA:step,chosenFeed=rotary?motion().jogAFeed:feed;
+    if(rotary&&!(typeof chosenFeed==='number'&&isFinite(chosenFeed)&&chosenFeed>0))return;
+    var s={axis:axis,port:machine.port,step:chosenStep,feed:chosenFeed,label:axis+dir(direction)+' · '+chosenStep+(rotary?' ° · ':' mm · ')+chosenFeed+(rotary?' °/min : ':' mm/min : '),answered:false,stopped:false,until:0};
     stepping=s;
     tell(s.label+t('envoi…'),'sent');
-    post({operation:'jog',axis:axis,direction:direction,step:step,feed:feed}).then(function(){
+    post({operation:'jog',axis:axis,direction:direction,step:chosenStep,feed:chosenFeed}).then(function(){
       if(stepping!==s)return;
       // Stopped while the request was on its way: its jog-stop may have reached the server first
       // (« Aucun déplacement en cours ») and this step started after it: stopped again now.
@@ -287,7 +310,7 @@
     if(!live()||stale()){stopStep(t('rapport machine trop ancien'));return;}
     var m=motion(),a=String(machine.activeState||''),jogging=/^jog/i.test(a)||!!(m&&(m.jog||m.cancelling));
     if(jogging)return;
-    if((m&&m.canJog===true)||/^alarm/i.test(a)||now()>=s.until&&m&&!STEP_PENDING.test(String(m.jogReason||'')))stepOver();
+    if((m&&(s.axis==='A'?m.canJogA===true:m.canJog===true))||/^alarm/i.test(a)||now()>=s.until&&m&&!STEP_PENDING.test(String(m.jogReason||'')))stepOver();
   }
 
   // ---- Work origin, two steps (server ticket, then confirmation here) ----
@@ -305,28 +328,29 @@
   }
   function askOrigin(b){
     var at=b.getAttribute('data-origin-at')==='machine'?'machine':'here';
+    var axisA=b.id==='jog-zero-a';if(axisA&&at!=='here')return;
     if(ticket||originBusy){originFailure(at,ours());return;}
     if(!shown()){originFailure(at,t('Rouvrez Zéro pièce pour demander ce zéro.'));return;}
     if(locked()){originFailure(at,t('Écran verrouillé : Pause et Arrêter restent actifs. Touchez deux fois le cadenas pour déverrouiller.'));return;}
     if(at==='machine'&&!sheetShown()){originFailure(at,t('Rouvrez Autres zéros pour choisir un axe.'));return;}
     if(at==='machine'&&inert(b)){originFailure(at,t('Ce bouton est recouvert : fermez le dialogue au-dessus.'));return;}
-    var axes=String(b.getAttribute('data-axis')||'').toUpperCase().split('').filter(function(a){return AXES.indexOf(a)>=0;});
+    var axes=axisA?['A']:String(b.getAttribute('data-axis')||'').toUpperCase().split('').filter(function(a){return AXES.indexOf(a)>=0;});
     if(!axes.length){originFailure(at,t('Axe inconnu : rechargez la page au repos.'));return;}
     var why=originReason(at,axes[0]);if(why){originFailure(at,why,originError(at,axes[0]));return;}
     if(!usable(b)){originFailure(at,b.getAttribute('title')||t('Ce bouton est indisponible : rouvrez Zéro pièce.'));return;}
-    var c=controls();if(!c||typeof c.origin!=='function'){originFailure(at,t('Commandes indisponibles : rechargez la page.'));return;}
+    var c=controls(),method=axisA?'originA':'origin';if(!c||typeof c[method]!=='function'){originFailure(at,t('Commandes indisponibles : rechargez la page.'));return;}
     moreFailure=null;
     originBusy=true;var port=machine.port,generation=machine.generation,label=t('Origine ')+axes.join(' ')+' : ';
     tell(label+t('demande de confirmation…'),'sent');
     function failed(e){originBusy=false;if(at==='machine'&&e&&e.code==='ETOUCH_ORIGIN_OFFSETS')machineRefusals[axes[0]]={error:e,key:originKey()};originFailure(at,label+refusal(e),e);}
     var request;
-    try{request=c.origin(Object.assign({axes:axes},at==='machine'?{at:'machine'}:{}));}catch(e){failed(e);return;}
+    try{request=axisA?c.originA():c.origin(Object.assign({axes:axes},at==='machine'?{at:'machine'}:{}));}catch(e){failed(e);return;}
     Promise.resolve(request).then(function(d){
       originBusy=false;
       // Préparer left, another controller or board start meanwhile: nothing is offered.
       if(!d||!d.nonce||!machine||machine.port!==port||machine.generation!==generation||!shown()||locked()||at==='machine'&&!sheetShown()){originFailure(at,t('Confirmation expirée ou état changé : demandez-la à nouveau.'));return;}
       ticket={nonce:d.nonce,name:String(d.name||''),axes:axes,port:port,generation:d.generation||generation,until:now()+Math.min(15,Number(d.expiresIn)||0)*1000,
-        at:at,wcs:wcs(),units:units(),wpos:machine.coordinates&&machine.coordinates.wpos||{},mpos:machine.coordinates&&machine.coordinates.mpos||{}};
+        axisA:axisA,at:at,wcs:wcs(),units:axisA?'°':units(),wpos:axisA?{a:machine.axisA.wpos}:machine.coordinates&&machine.coordinates.wpos||{},mpos:machine.coordinates&&machine.coordinates.mpos||{}};
       last=null;if(at==='machine'&&window.cncShell)window.cncShell.closeSheet();openPanel();
     },failed);
   }
@@ -335,11 +359,11 @@
     var k=ticket;if(!k)return;
     if(!ticketValid(k)||!shown()||locked()){dropTicket(t('Confirmation expirée ou état changé : demandez-la à nouveau.'));return;}
     // The state seen since the ticket (alarm, job, stale report, origin refused): nothing is sent.
-    var why=originState();if(!why&&k.at==='machine')why=!machine.homed||machine.referenceLost?t('Origine machine pas prise.'):!machine.workOffset||machine.workOffset.state!=='proven'?t('Le zéro pièce n’est pas vérifié.'):'';if(why){dropTicket(why);return;}
+    var why=k.axisA?axisOriginState():originState();if(!why&&k.at==='machine')why=!machine.homed||machine.referenceLost?t('Origine machine pas prise.'):!machine.workOffset||machine.workOffset.state!=='proven'?t('Le zéro pièce n’est pas vérifié.'):'';if(why){dropTicket(why);return;}
     ticket=null;closePanel(true);originBusy=true;
     var label=t('Origine ')+k.axes.join(' ')+' : ';
     tell(label+t('envoi…'),'sent');
-    controls().origin({nonce:k.nonce}).then(function(){tell(t('Zéro {axes} posé. Aucun axe ne bouge.').replace('{axes}',k.axes.join('')),'confirmed');},
+    controls()[k.axisA?'originA':'origin']({nonce:k.nonce}).then(function(){tell(k.axisA?t('Zéro A réglé'):t('Zéro {axes} posé. Aucun axe ne bouge.').replace('{axes}',k.axes.join('')),'confirmed');},
       function(e){tell(label+refusal(e),e&&e.uncertain?'uncertain':'failed');}).then(function(){originBusy=false;render();});
   }
 
@@ -389,7 +413,7 @@
     var k=ticket;if(!k)return;
     var axes=k.axes.join(''),machineZero=k.at==='machine';
     setText($('real-motion-ticket-title'),t(machineZero?'Zéro {axes} à l’origine machine':'Zéro {axes} ici').replace('{axes}',axes));
-    var co=machine&&machine.coordinates&&machine.coordinates.wpos||k.wpos;
+    var co=k.axisA?{a:machine&&machine.axisA&&machine.axisA.wpos}:machine&&machine.coordinates&&machine.coordinates.wpos||k.wpos;
     var values=k.axes.map(function(a){return a+' '+fmt(co[a.toLowerCase()])+' → '+(machineZero?fmt(k.mpos[a.toLowerCase()]):'0');}).join(' · ');
     setText(dialog.plan,(machineZero?t('Le zéro {axes} de la pièce sera l’origine de la machine. ').replace('{axes}',axes):'')+(k.axes.length===1?axes+' '+t('pièce : '):'')+(k.axes.length===1?values.slice(2):values)+' '+(k.units||'—')+'. '+t('Aucun axe ne bouge.'));
     setText(dialog.name,k.name);
@@ -400,6 +424,46 @@
   // ---- The static controls of Préparer ----
   var arrows=list(screen,'.jog'),stepBox=$('steps'),feedBox=$('feeds'),zeros=list(screen,'[data-origin]');
   var holdReason=$('jog-hold-reason'),mid=screen.querySelector('.pad-mid');
+  // Created only when A is configured. The XYZ row and zero controls retain their owners.
+  var aRow=null,aValue=null,aZero=null,aOriginReason=null;
+  var aPad=null,aOptions=null,aSelect=null,aWarning=null,aButtons=[];
+  function paintJogA(){
+    var a=machine&&machine.axisA,anchor=$('jog-zero-xyz');
+    if(a&&!aPad&&anchor&&anchor.parentNode){
+      var z=arrows.filter(function(b){return b.getAttribute('data-axis')==='Z';})[0];if(!z||!z.parentNode)return;
+      aPad=make('div','ks-axis-a-pad','jog-a-controls');z.parentNode.appendChild(aPad);
+      aButtons=[-1,1].map(function(direction){var b=make('button','jog-a',direction<0?'jog-a-minus':'jog-a-plus','A'+dir(direction));b.setAttribute('data-axis','A');b.setAttribute('data-dir',String(direction));b.setAttribute('aria-describedby','jog-origin-a-reason jog-a-warning');b.addEventListener('click',function(){tapStep(b);});aPad.appendChild(b);return b;});
+      aOptions=make('label','ks-axis-a-options','jog-a-options');aOptions.appendChild(make('span','','',t('Pas A')));
+      aSelect=make('select','','jog-a-step');aSelect.setAttribute('aria-label',t('Pas A'));[0.1,1,5,15,45,90].forEach(function(value){var option=make('option','','',String(value===0.1&&uiLocale.language!=='en'?'0,1':value)+' °');option.value=String(value);aSelect.appendChild(option);});aSelect.value='1';aOptions.appendChild(aSelect);
+      aSelect.addEventListener('change',function(){var value=Number(aSelect.value);if([0.1,1,5,15,45,90].indexOf(value)>=0&&!hold&&!stepping){stepA=value;render();}else aSelect.value=String(stepA);});
+      aWarning=make('p','ks-help','jog-a-warning',t('Courses X, Y, Z vérifiées ; volume balayé par la pièce, le mandrin et le bridage non vérifié.'));
+      anchor.parentNode.insertBefore(aOptions,anchor);anchor.parentNode.appendChild(aWarning);
+    }
+    klass(screen,'ks-axis-a-enabled',!!a);
+    if(!aPad)return;
+    klass(aPad.parentNode,'ks-axis-a-host',!!a);[aPad,aOptions,aWarning].forEach(function(node){prop(node,'hidden',!a);});
+    if(!a)return;
+    prop(aSelect,'disabled',!!hold||!!stepping||!!ticket||originBusy);
+    aButtons.forEach(function(b){var why=axisStepReason(Number(b.getAttribute('data-dir')));prop(b,'disabled',!!why);attr(b,'title',why||null);});
+    // One visible A reason avoids repeating the same missing evidence twice on the tablet.
+    var why=axisOriginState()||axisJogReason()||ours();setText(aOriginReason,why);prop(aOriginReason,'hidden',!why);
+  }
+  function paintOriginA(){
+    var a=machine&&machine.axisA,anchor=$('jog-zero-xyz');
+    if(a&&!aRow&&anchor&&anchor.parentNode){
+      aRow=make('div','ks-zero-axis','jog-axis-a');aRow.appendChild(make('span','','','A'));
+      aValue=make('b','','ja','—');aRow.appendChild(aValue);aRow.appendChild(make('small','','','°'));
+      aZero=make('button','','jog-zero-a',t('Zéro A ici'));aZero.setAttribute('data-axis','a');aZero.disabled=true;aRow.appendChild(aZero);
+      aOriginReason=make('p','ks-help','jog-origin-a-reason');aOriginReason.setAttribute('role','status');aZero.setAttribute('aria-describedby','jog-origin-a-reason');
+      anchor.parentNode.insertBefore(aRow,anchor);anchor.parentNode.insertBefore(aOriginReason,anchor);
+      aZero.addEventListener('click',function(){askOrigin(aZero);});
+    }
+    if(!aRow)return;
+    prop(aRow,'hidden',!a);prop(aOriginReason,'hidden',!a);
+    if(!a)return;
+    setText(aValue,live()&&!stale()&&a.state==='available'?fmt(a.wpos):'—');
+    var why=axisOriginState()||ours();prop(aZero,'disabled',!!why);attr(aZero,'title',why||null);setText(aOriginReason,why);prop(aOriginReason,'hidden',!why);
+  }
   var machineRefusals={},moreFailure=null,more=null,moreButtons=[];
   function originKey(){return JSON.stringify([machine&&machine.port,machine&&machine.generation,machine&&machine.coordinates,machine&&machine.workOffset,machine&&machine.homed,machine&&machine.referenceLost,machine&&machine.activeState,machine&&machine.fresh,cap('setOrigin'),pilot&&pilot.state]);}
   function sheetShown(){var n=$('ks-zero-more');return !!(n&&!n.hidden&&!document.hidden&&shown());}
@@ -470,6 +534,8 @@
     // Before the first state event the page's own « Machine non prête. » and disabled controls stay.
     if(!shown()||received===null)return;
     var m=motion();
+    paintOriginA();
+    paintJogA();
     // « Continu » given up only when the server says so (not while its state is momentarily missing).
     if(mode==='hold'&&caps()&&!on('jogContinuous')&&!hold)mode='step';
     var allowed=cap('jog')&&Array.isArray(cap('jog').steps)?cap('jog').steps:null;
@@ -533,6 +599,7 @@
     if(hold&&(lost||next.port!==hold.port))stopHold(t('suivi interrompu'));
     var other=!!(d.pilot&&d.pilot.state==='other');
     if(stepping&&(lost||other||!next.fresh))stopStep(other?t('pilotage pris par un autre appareil'):lost?t('suivi interrompu'):t('rapport machine trop ancien'));
+    if(stepping&&stepping.axis==='A'&&(!next||!next.axisA||next.axisA.state!=='available'))stopStep(t('position A perdue'));
     machine=next;connected=!!flowConnected;pilot=d.pilot||null;received=now();observedAt=typeof d.observedAt==='number'?d.observedAt:null;
     // The function switched off on the server: the held jog stops now (the server cancels it too).
     if(hold&&caps()&&!on('jogContinuous'))stopHold(t('fonction désactivée'));

@@ -1,6 +1,20 @@
 // Source phrase, English, Spanish: rows appended to i18n-messages.js (loaded before i18n.js).
 // Visual origin in Préparer (Performance UI, lot O): origin-preview.js.
 (window.CNCTouchMessages=window.CNCTouchMessages||[]).push(
+['Zéro A ici','Zero A here','Cero A aquí'],
+['Zéro A réglé','A zero set','Cero A fijado'],
+['Zéro A indisponible.','A zero unavailable.','Cero A no disponible.']
+);
+(window.CNCTouchMessages=window.CNCTouchMessages||[]).push(
+['Pas A','A step','Paso A'],
+['Déplacement A indisponible.','A move unavailable.','Movimiento A no disponible.'],
+['Pas A hors course.','A step outside travel.','Paso A fuera de recorrido.'],
+['position A perdue','A position lost','posición A perdida'],
+['Courses X, Y, Z vérifiées ; volume balayé par la pièce, le mandrin et le bridage non vérifié.','X, Y, Z travel checked; swept volume of the workpiece, chuck and fixtures not checked.','Recorridos X, Y, Z comprobados; volumen barrido por la pieza, el mandril y la sujeción sin comprobar.']
+);
+
+
+(window.CNCTouchMessages=window.CNCTouchMessages||[]).push(
 ['Prise d’origine non requise','Homing not required','No se requiere referenciar'],
 ['Chargement…','Loading…','Cargando…'],
 ['Où le programme se placera','Where the program will be placed','Dónde se colocará el programa'],

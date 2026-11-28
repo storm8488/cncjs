@@ -18,6 +18,8 @@
 // module with Node's native ES module loader, outside of Babel.
 // eslint-disable-next-line import/extensions
 import { controllerStatus } from './motion-preflight.js';
+// eslint-disable-next-line import/extensions
+import { readAxisA } from './report-proof.js';
 
 // Bounded waits of the transaction, the pause between two attempts, and the attempts per cause.
 const LINE_MS = 3000;
@@ -82,6 +84,11 @@ const INTERRUPTED = { interrupted: true };
 // Returns the per-controller interface (provenOffset under __tests__ has the same one).
 export const createWorkOffset = (deps) => {
   const { c, r, clock, later, changed, answers, quiet, connected, mode, reportUnits, workflowIdle, log, controllerInfo } = deps;
+  const axisAEnabled = deps.axisAEnabled || (() => false);
+  // A has its own optional evidence: absent configuration keeps the historical XYZ transaction,
+  // snapshots, refusals and writes exactly as they were. L2 consumes this additional proof.
+  let axisA = null;
+  let axisWco = null;
   const s = {
     state: 'unknown',
     attempts: 0,
@@ -139,6 +146,8 @@ export const createWorkOffset = (deps) => {
 
   // A new cause: the proof (or the failure) no longer holds, the attempts start again.
   const invalidate = (cause) => {
+    axisA = null;
+    axisWco = null;
     if (cause === 'restart') {
       s.restore = null;
     }
@@ -275,6 +284,15 @@ export const createWorkOffset = (deps) => {
       const stored = xyzOf(parameters[active]);
       const g92 = xyzOf(parameters.G92);
       const tlo = num(parameters.TLO);
+      if (axisAEnabled()) {
+        axisA = {
+          wcs: active,
+          stored: { ...stored, a: num(parameters[active] && parameters[active].a) },
+          g92: { ...g92, a: num(parameters.G92 && parameters.G92.a) },
+          tlo,
+          after: okAt
+        };
+      }
       if (!stored || !g92 || tlo === null) {
         return unconfirmed('no-answer');
       }
@@ -346,6 +364,15 @@ export const createWorkOffset = (deps) => {
 
   // At each status report: an explicit WCO is kept; a transaction starts when it may.
   const tick = (payload) => {
+    if (axisAEnabled()) {
+      const a = readAxisA(payload && payload.raw);
+      if (a.wco !== undefined) {
+        axisWco = { a: a.wco, report: r.reports, idle: a.state === 'Idle' };
+      }
+    } else {
+      axisA = null;
+      axisWco = null;
+    }
     const value = xyzOf(payload && payload.wco);
     if (value) {
       s.wco = { value, report: r.reports, idle: controllerStatus(c).activeState === 'Idle' };
@@ -425,6 +452,19 @@ export const createWorkOffset = (deps) => {
   };
 
   return {
+    // L2 already checked the post-ok $# and an explicit four-axis WCO, including unchanged XYZ.
+    // Keep that proof; do not start another transaction that could reload a different offset.
+    confirmAxisA: (value) => {
+      if (axisAEnabled() && s.state === 'proven') {
+        axisA = value;
+      }
+    },
+    axisAEvidence: () => (axisAEnabled() && axisA ? {
+      ...axisA,
+      proven: s.state === 'proven' && !!axisWco && axisWco.idle && axisWco.report > axisA.after &&
+        axisWco.a !== null && axisA.stored.a !== null && axisA.g92.a !== null &&
+        Math.round(Math.abs(axisWco.a - axisA.stored.a - axisA.g92.a) * 1e6) <= 10000
+    } : null),
     state: () => s.state,
     proven: () => s.state === 'proven',
     // Which proof holds now (a number), or null when none does.

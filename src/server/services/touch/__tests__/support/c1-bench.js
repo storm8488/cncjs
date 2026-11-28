@@ -50,7 +50,7 @@ export const setup = async ({
   settings = SETTINGS, at = [-100, -100, -60], wco = [-105, -105, -12], realD2 = false, wpos = false, laser = false, macros = [], fs = '0,0', rest = true, homed = true,
   // Axis A (lot L1): `a` a fourth value in every position field (a number, or a function called
   // for each report), `wcoA` a fourth value in every WCO: field, `config` more .cncrc keys.
-  a, wcoA, config: moreConfig = {}
+  a, wcoA, settingsBeforeRecord = false, config: moreConfig = {}
 } = {}) => {
   jest.useFakeTimers();
   const set = { ...settings, ...(wpos ? { 10: 0 } : {}), ...(laser ? { 32: 1 } : {}) };
@@ -220,7 +220,9 @@ export const setup = async ({
 
   // The board starts, its settings are read, it homes, then stands at rest.
   // Attach the service before these replies: a cached $13 is not a reading in this session.
-  ctx.service.list();
+  if (!settingsBeforeRecord) {
+    ctx.service.list();
+  }
   ctx.say('Grbl ' + version + ' [\'$\' for help]');
   Object.keys(set).forEach((k) => ctx.say('$' + k + '=' + set[k]));
   ctx.generation = ctx.state().generation;

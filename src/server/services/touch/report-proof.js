@@ -260,6 +260,7 @@ export const createAxisA = ({ clock }) => {
     }
     s.seen = r.reports;
     if (units !== 'mm' || held) {
+      r.axisALoss = (r.axisALoss || 0) + 1;
       s.pos = null;
       s.still = 0;
       s.wco = null;
@@ -270,6 +271,7 @@ export const createAxisA = ({ clock }) => {
       s.wco = rep.a === null && !s.pos ? null : rep.wco;
     }
     if (rep.a === null) {
+      r.axisALoss = (r.axisALoss || 0) + 1;
       // A report without A proves nothing about A: 4 → 3 → 4 values is one report at rest, not two.
       s.pos = null;
       s.still = 0;
@@ -278,6 +280,11 @@ export const createAxisA = ({ clock }) => {
     const sign = rep.frame === 'm' ? -1 : 1;
     const other = s.wco === null ? null : Math.round((rep.a + sign * s.wco) * 1e6) / 1e6;
     const pos = { report: r.reports, at: clock(), frame: rep.frame, m: rep.frame === 'm' ? rep.a : other, w: rep.frame === 'w' ? rep.a : other };
+    // A transient rotation must not disappear between two supervisor ticks. Keep this mark
+    // outside the tracker, including when a later report comes back to the starting angle.
+    if (s.pos && (s.pos.m !== pos.m || s.pos.w !== pos.w || s.pos.frame !== pos.frame)) {
+      r.axisATurns = (r.axisATurns || 0) + 1;
+    }
     // At rest: the previous report carried A too, in the same frame, and says the same value.
     // The reports say nothing of a held chuck: `rested` is no proof that the axis is held.
     const follows = !!s.pos && s.pos.report === r.reports - 1 && s.pos.frame === pos.frame && Math.abs(s.pos[pos.frame] - rep.a) <= REST_TOLERANCE_MM;
@@ -291,6 +298,8 @@ export const createAxisA = ({ clock }) => {
 
   // A reset or a configuration transition: nothing known of A is kept.
   const drop = (r) => {
+    r.axisALoss = (r.axisALoss || 0) + 1;
+    r.angularReferenceA = false;
     r.axisA = null;
   };
 

@@ -1,5 +1,5 @@
 /* eslint-env jest */
-// Display-only A must disappear before the existing reset write, without changing that write
+// The known A position must disappear before the existing reset write, without changing that write
 // or its timing. Every case uses the real service/parser, with and without the A setting.
 import { setup, disposeAll, B } from './support/c1-bench';
 
@@ -15,6 +15,33 @@ const BLOCK = {
   profile: { thickness: 5, fast: 100, slow: 25, search: 10, retract: 2, clearance: 5 }
 };
 
+// Closed list of L1/L2/L3 additions. Existing XYZ reasons/refusals are never removed.
+const AXIS_A_ADDED_SNAPSHOT_PATHS = [
+  'axisA',
+  'motion.angularReferenceA',
+  'motion.canJogA',
+  'motion.jogAReason',
+  'motion.jogAFeed',
+  'motion.jogALimits',
+  'motion.canSetOriginA',
+  'motion.setOriginAReason',
+  'motion.refusals.jogA',
+  'motion.refusals.setOriginA'
+];
+const removeAxisAFields = (state) => {
+  AXIS_A_ADDED_SNAPSHOT_PATHS.forEach((path) => {
+    const keys = path.split('.');
+    const parent = keys.slice(0, -1).reduce((value, key) => value && value[key], state);
+    if (parent) {
+      delete parent[keys[keys.length - 1]];
+    }
+  });
+  // L2/L3 introduce this container; preserve it if any unlisted refusal remains.
+  if (state.motion && state.motion.refusals && Object.keys(state.motion.refusals).length === 0) {
+    delete state.motion.refusals;
+  }
+};
+
 afterEach(disposeAll);
 
 const run = async (enabled, act) => {
@@ -28,7 +55,7 @@ const run = async (enabled, act) => {
   const snapshots = [];
   const note = () => {
     const state = ctx.state();
-    delete state.axisA;
+    removeAxisAFields(state);
     delete state.generation;
     if (state.blockProbe) {
       delete state.blockProbe.id; // crypto.randomBytes, unlike the other probe facts.
@@ -92,7 +119,7 @@ describe('lot L1: reset notification is synchronous and adds no board write or d
       expect(ctx.now).toBe(before);
       return [RESET];
     };
-    expect(await run(true, act)).toEqual(await run(false, act));
+    expect(await run(true, act)).toStrictEqual(await run(false, act));
   });
 
   test.each([
@@ -111,7 +138,7 @@ describe('lot L1: reset notification is synchronous and adds no board write or d
     };
     const enabled = await run(true, act);
     expect(enabled.commands.filter((entry) => entry.name === 'reset')).toEqual([{ name: 'reset', at: 10150 }]);
-    expect(enabled).toEqual(await run(false, act));
+    expect(enabled).toStrictEqual(await run(false, act));
   });
 
   test('plate cancelled between lines: spindle stop requests exactly one immediate reset', async () => {
@@ -130,7 +157,7 @@ describe('lot L1: reset notification is synchronous and adds no board write or d
     };
     const enabled = await run(true, act);
     expect(enabled.commands.filter((entry) => entry.name === 'reset')).toEqual([{ name: 'reset', at: 10200 }]);
-    expect(enabled).toEqual(await run(false, act));
+    expect(enabled).toStrictEqual(await run(false, act));
   });
 
   test('block cancelled between lines: spindle stop requests exactly one immediate reset', async () => {
@@ -150,6 +177,6 @@ describe('lot L1: reset notification is synchronous and adds no board write or d
     };
     const enabled = await run(true, act);
     expect(enabled.commands.filter((entry) => entry.name === 'reset')).toEqual([{ name: 'reset', at: 10100 }]);
-    expect(enabled).toEqual(await run(false, act));
+    expect(enabled).toStrictEqual(await run(false, act));
   });
 });

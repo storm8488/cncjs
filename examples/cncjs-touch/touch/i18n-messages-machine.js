@@ -220,3 +220,32 @@
 ['échelle non vérifiée', 'scale not checked', 'escala sin comprobar'],
 ['Position rapportée par la carte ; orientation réelle du mandrin non vérifiée.', 'Position reported by the board; actual chuck orientation not checked.', 'Posición informada por la placa; orientación real del mandril sin comprobar.']
 );
+
+// Rotary A L2/L3: stable refusal codes, also loaded by operator-message benches.
+(window.CNCTouchMessages=window.CNCTouchMessages||[]).push(
+['Position A non confirmée : attendez deux rapports au repos avec A avant le palpage ou le cadrage.','A position unconfirmed: wait for two reports at rest with A before probing or framing.','Posición A sin confirmar: espere dos informes en reposo con A antes de sondear o encuadrar.']
+);
+(window.CNCTouchCodes=window.CNCTouchCodes||[]).push(
+['ETOUCH_AXIS_A_UNKNOWN','Position A inconnue : attendez un rapport complet récent avec $13=0.','A position unknown: wait for a recent complete report with $13=0.','Posición A desconocida: espere un informe completo reciente con $13=0.'],
+['ETOUCH_AXIS_A_REST','Axe A non immobile : attendez deux rapports au repos concordants.','A axis rest unconfirmed: wait for two matching reports at rest.','Reposo del eje A sin confirmar: espere dos informes coincidentes en reposo.'],
+['ETOUCH_AXIS_A_SCALE','Échelle A non qualifiée : $103 doit correspondre au réglage qualifié.','A scale not qualified: $103 must match the qualified setting.','Escala A sin validar: $103 debe coincidir con el ajuste validado.'],
+['ETOUCH_AXIS_A_FEED','Vitesse A invalide : $113 doit être lu et positif, et la vitesse ne doit pas le dépasser.','Invalid A speed: $113 must be read and positive, and the speed must not exceed it.','Velocidad A no válida: $113 debe leerse y ser positivo, y la velocidad no debe superarlo.'],
+['ETOUCH_AXIS_A_LIMITS','Course A inconnue : $133 doit être lu et positif et $20 doit valoir 1.','A travel unknown: $133 must be read and positive and $20 must equal 1.','Recorrido A desconocido: $133 debe leerse y ser positivo y $20 debe valer 1.'],
+['ETOUCH_AXIS_A_STEP','Pas A invalide : choisissez 0,1 / 1 / 5 / 15 / 45 / 90 ° et un sens.','Invalid A step: choose 0.1 / 1 / 5 / 15 / 45 / 90 ° and a direction.','Paso A no válido: elija 0,1 / 1 / 5 / 15 / 45 / 90 ° y un sentido.'],
+['ETOUCH_AXIS_A_OUTSIDE','Pas A refusé : la position machine doit rester dans la course de −$133 à 0°.','A step refused: machine position must stay within travel from −$133 to 0°.','Paso A rechazado: la posición máquina debe permanecer entre −$133 y 0°.'],
+['ETOUCH_AXIS_A_SLOW','Pas A trop lent : sa durée dépasserait 60 secondes.','A step too slow: its duration would exceed 60 seconds.','Paso A demasiado lento: duraría más de 60 segundos.'],
+['ETOUCH_AXIS_A_CONTINUOUS','Déplacement continu A prévu plus tard : utilisez les pas.','Continuous A motion is planned for later: use steps.','El movimiento continuo A está previsto más adelante: use pasos.'],
+['ETOUCH_AXIS_A_SENT','Pas A de {step}° envoyé.','A step of {step}° sent.','Paso A de {step}° enviado.']
+);
+(window.CNCTouchCodes=window.CNCTouchCodes||[]).push(
+['ETOUCH_ORIGIN_A_G92','Zéro A refusé : le décalage temporaire A doit être lu et nul.','A zero refused: the temporary A offset must be read and zero.','Cero A rechazado: el desplazamiento temporal A debe leerse y ser cero.'],
+['ETOUCH_ORIGIN_A_DISABLED','Axe A non configuré : zéro A refusé.','A axis not configured: A zero refused.','Eje A no configurado: cero A rechazado.'],
+['ETOUCH_ORIGIN_A_PARAMS','Zéro A : seule la position actuelle de A est autorisée.','A zero: only the current A position is allowed.','Cero A: solo se permite la posición actual de A.'],
+['ETOUCH_ORIGIN_A_POSITION','Position A non confirmée : attendez un rapport complet récent.','A position unconfirmed: wait for a recent complete report.','Posición A sin confirmar: espere un informe completo reciente.'],
+['ETOUCH_ORIGIN_A_REST','Axe A au repos non confirmé : attendez deux rapports au repos.','A axis rest unconfirmed: wait for two reports at rest.','Reposo del eje A sin confirmar: espere dos informes en reposo.'],
+['ETOUCH_ORIGIN_A_OFFSET','Décalage A non confirmé : relisez et vérifiez l’origine de la pièce.','A offset unconfirmed: read and check the work zero again.','Desplazamiento A sin confirmar: vuelva a leer y comprobar el cero pieza.'],
+['ETOUCH_ORIGIN_A_WCS','Le repère actif est inconnu ou a changé : confirmez à nouveau le zéro A.','The active coordinate system is unknown or changed: confirm A zero again.','El sistema de coordenadas activo es desconocido o ha cambiado: confirme de nuevo el cero A.'],
+['ETOUCH_ORIGIN_A_MOVED','La machine a bougé depuis la confirmation : confirmez à nouveau le zéro A.','The machine moved since confirmation: confirm A zero again.','La máquina se ha movido desde la confirmación: confirme de nuevo el cero A.'],
+['ETOUCH_ORIGIN_A_UNCONFIRMED','Zéro A non confirmé : le décalage a peut-être été écrit. Vérifiez la position A avant de continuer.','A zero not confirmed: the offset may have been written. Check the A position before continuing.','Cero A sin confirmar: puede que se haya escrito el desplazamiento. Compruebe la posición A antes de continuar.'],
+['ETOUCH_AXIS_A_SEQUENCE','Position A non confirmée : attendez deux rapports au repos avec A avant le palpage ou le cadrage.','A position unconfirmed: wait for two reports at rest with A before probing or framing.','Posición A sin confirmar: espere dos informes en reposo con A antes de sondear o encuadrar.']
+);

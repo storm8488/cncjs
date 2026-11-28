@@ -92,6 +92,7 @@ export const createPlateProbe = (deps) => {
   } = deps;
   // Axis A, lot L1 (display only): told just before a reset is written. Optional.
   const resetAsked = deps.resetAsked || (() => {});
+  const axisASequence = deps.axisASequence;
   const throwIf = (err) => {
     if (err) {
       throw err;
@@ -343,6 +344,7 @@ export const createPlateProbe = (deps) => {
     // The probe is bound to the device whose stream confirmed it, and to the lease as it was then.
     const device = (typeof t.transportId === 'string' && transportActors.get(t.transportId)) || null;
     const probing = {
+      axisARef: axisASequence ? axisASequence.capture(c, r) : null,
       kind: 'plate',
       contact: null,
       error: null,
@@ -391,6 +393,8 @@ export const createPlateProbe = (deps) => {
       } else if (proof.spindleWatch(r, probing.ref)) {
         // Lot C1: a sign of a running spindle since the start, or no whole FS: for 2.5 s.
         stop(c, r, 'ETOUCH_PLATE_SPINDLE');
+      } else if (axisASequence && axisASequence.changed(c, r, probing.axisARef)) {
+        stop(c, r, 'ETOUCH_PLATE_POSITION');
       }
     };
     probing.verdict = () => {
@@ -448,6 +452,11 @@ export const createPlateProbe = (deps) => {
     const send = (line, limitMs, from = null) => new Promise((resolve, reject) => {
       const write = () => {
         if (last && proof.moved(from, proof.place(r))) {
+          stop(c, r, 'ETOUCH_PLATE_POSITION');
+          reject(refusal('ETOUCH_PLATE_POSITION'));
+          return;
+        }
+        if (axisASequence && axisASequence.changed(c, r, probing.axisARef)) {
           stop(c, r, 'ETOUCH_PLATE_POSITION');
           reject(refusal('ETOUCH_PLATE_POSITION'));
           return;

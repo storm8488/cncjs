@@ -184,6 +184,10 @@ class GrblSimulator {
     constructor(options = {}) {
         // Field profile, or null (standard Grbl 1.1h).
         this.profile = profileOf(options);
+        // Opt-in L2/L3 bench model, not a claim about the manufacturer's firmware.
+        this.axisA = options.axisA === true;
+        this.axisAOriginApplies = options.axisAOriginApplies !== false;
+        this.axisAReportedOffset = null;
         this.version = this.profile ? '1.1f' : GrblSimulator.VERSION;
         this.buildDate = this.profile ? '20231030' : GrblSimulator.BUILD_DATE;
 
@@ -314,6 +318,14 @@ class GrblSimulator {
             Object.assign(this.settings, LUNYEE_SETTINGS);
             // L2: the board starts locked in Alarm by $22=1, MPos 0,0,0, not homed.
             this.machineState = 'Alarm';
+        }
+        if (this.axisA) {
+            this.machinePosition.a = 0;
+            this.workPosition.a = 0;
+            this.g92Offset.a = 0;
+            this.probePosition.a = 0;
+            Object.values(this.workCoordinateOffsets).forEach((offset) => { offset.a = 0; });
+            Object.assign(this.settings, { 103: 53.333, 113: 2000, 123: 50, 133: 36000 });
         }
 
         // Start planner executor
@@ -898,6 +910,12 @@ class GrblSimulator {
      * Cancel active jog motion
      */
     cancelJog() {
+        if (this.axisA) {
+            this.machinePosition = this.getCurrentPosition();
+            this.updateWorkPosition();
+            this.#plannerBuffer.queue = [];
+            this.#plannerBuffer.executing = null;
+        }
         this.resetMotionState();
         this.machineState = 'Idle';
         // In real Grbl, this would flush the planner buffer
@@ -1479,7 +1497,7 @@ class GrblSimulator {
         }
 
         // Jog requires at least one axis word
-        if (parsed.coords.x === null && parsed.coords.y === null && parsed.coords.z === null) {
+        if (parsed.coords.x === null && parsed.coords.y === null && parsed.coords.z === null && (!this.axisA || parsed.coords.a === null)) {
             return 'error:26\r\n'; // No axis words
         }
 
@@ -1527,7 +1545,8 @@ class GrblSimulator {
         const dx = endPosition.x - startPosition.x;
         const dy = endPosition.y - startPosition.y;
         const dz = endPosition.z - startPosition.z;
-        const distance = Math.sqrt(dx * dx + dy * dy + dz * dz);
+        const da = this.axisA ? endPosition.a - startPosition.a : 0;
+        const distance = Math.sqrt(dx * dx + dy * dy + dz * dz + da * da);
 
         // Skip if no distance
         if (distance < 0.001) {
@@ -1880,6 +1899,10 @@ class GrblSimulator {
         if (zMatch) {
             parsed.coords.z = parseFloat(zMatch[1]);
         }
+        if (this.axisA) {
+            const aMatch = line.match(/A([+-]?\d+\.?\d*)/);
+            parsed.coords.a = aMatch ? parseFloat(aMatch[1]) : null;
+        }
 
         // Extract other words
         const fMatch = line.match(/F([+-]?\d+\.?\d*)/);
@@ -1932,7 +1955,7 @@ class GrblSimulator {
         // Get work coordinate system offset (the one the moves use)
         const wcsOffset = this.executedOffset();
 
-        for (const axis of ['x', 'y', 'z']) {
+        for (const axis of (this.axisA ? ['x', 'y', 'z', 'a'] : ['x', 'y', 'z'])) {
             if (coords[axis] !== null) {
                 let value = coords[axis];
 
@@ -1969,6 +1992,9 @@ class GrblSimulator {
             y: this.machinePosition.y - wcsOffset.y - this.g92Offset.y,
             z: this.machinePosition.z - wcsOffset.z - this.g92Offset.z
         };
+        if (this.axisA) {
+            this.workPosition.a = this.machinePosition.a - wcsOffset.a - this.g92Offset.a;
+        }
     }
 
     /**
@@ -2000,7 +2026,8 @@ class GrblSimulator {
         return {
             x: this.#motionState.startPosition.x + (this.#motionState.endPosition.x - this.#motionState.startPosition.x) * progress,
             y: this.#motionState.startPosition.y + (this.#motionState.endPosition.y - this.#motionState.startPosition.y) * progress,
-            z: this.#motionState.startPosition.z + (this.#motionState.endPosition.z - this.#motionState.startPosition.z) * progress
+            z: this.#motionState.startPosition.z + (this.#motionState.endPosition.z - this.#motionState.startPosition.z) * progress,
+            ...(this.axisA ? { a: this.#motionState.startPosition.a + (this.#motionState.endPosition.a - this.#motionState.startPosition.a) * progress } : {})
         };
     }
 
@@ -2044,8 +2071,10 @@ class GrblSimulator {
             z: currentMPos.z - wcsOffset.z - this.g92Offset.z
         };
 
-        const mpos = `${currentMPos.x.toFixed(3)},${currentMPos.y.toFixed(3)},${currentMPos.z.toFixed(3)}`;
-        const wpos = `${currentWPos.x.toFixed(3)},${currentWPos.y.toFixed(3)},${currentWPos.z.toFixed(3)}`;
+        const mpos = `${currentMPos.x.toFixed(3)},${currentMPos.y.toFixed(3)},${currentMPos.z.toFixed(3)}` +
+            (this.axisA ? `,${currentMPos.a.toFixed(3)}` : '');
+        const wpos = `${currentWPos.x.toFixed(3)},${currentWPos.y.toFixed(3)},${currentWPos.z.toFixed(3)}` +
+            (this.axisA ? `,${(currentMPos.a - wcsOffset.a - this.g92Offset.a).toFixed(3)}` : '');
 
         // Use $10 status report mask to determine position type
         // Bit 0: Position type (0=WPos, 1=MPos)
@@ -2120,6 +2149,9 @@ class GrblSimulator {
                 z: wcsOffset.z + this.g92Offset.z
             };
             report += `|WCO:${totalWCO.x.toFixed(3)},${totalWCO.y.toFixed(3)},${totalWCO.z.toFixed(3)}`;
+            if (this.axisA) {
+                report += `,${(wcsOffset.a + this.g92Offset.a).toFixed(3)}`;
+            }
         }
 
         // Report override values using counter-based logic (matching Grbl's implementation)
@@ -2232,22 +2264,25 @@ class GrblSimulator {
 
         // Work coordinate systems
         for (const [wcs, offset] of Object.entries(this.workCoordinateOffsets)) {
-            output += `[${wcs}:${offset.x.toFixed(3)},${offset.y.toFixed(3)},${offset.z.toFixed(3)}]\r\n`;
+            output += `[${wcs}:${offset.x.toFixed(3)},${offset.y.toFixed(3)},${offset.z.toFixed(3)}` +
+                (this.axisA ? `,${offset.a.toFixed(3)}` : '') + ']\r\n';
         }
 
         // G28, G30 positions
-        output += '[G28:0.000,0.000,0.000]\r\n';
-        output += '[G30:0.000,0.000,0.000]\r\n';
+        output += '[G28:0.000,0.000,0.000' + (this.axisA ? ',0.000' : '') + ']\r\n';
+        output += '[G30:0.000,0.000,0.000' + (this.axisA ? ',0.000' : '') + ']\r\n';
 
         // G92 offset
-        output += `[G92:${this.g92Offset.x.toFixed(3)},${this.g92Offset.y.toFixed(3)},${this.g92Offset.z.toFixed(3)}]\r\n`;
+        output += `[G92:${this.g92Offset.x.toFixed(3)},${this.g92Offset.y.toFixed(3)},${this.g92Offset.z.toFixed(3)}` +
+            (this.axisA ? `,${this.g92Offset.a.toFixed(3)}` : '') + ']\r\n';
 
         // Tool length offset
         output += '[TLO:0.000]\r\n';
 
         // Probe position (with success flag: 1 = success, 0 = fail)
         const probeSuccess = this.probeSuccess ? 1 : 0;
-        output += `[PRB:${this.probePosition.x.toFixed(3)},${this.probePosition.y.toFixed(3)},${this.probePosition.z.toFixed(3)}:${probeSuccess}]\r\n`;
+        output += `[PRB:${this.probePosition.x.toFixed(3)},${this.probePosition.y.toFixed(3)},${this.probePosition.z.toFixed(3)}` +
+            (this.axisA ? `,${(this.probePosition.a || 0).toFixed(3)}` : '') + `:${probeSuccess}]\r\n`;
 
         output += 'ok\r\n';
         return output;
@@ -2449,12 +2484,14 @@ class GrblSimulator {
     // Work offset the moves use (MPos = WPos + this + G92). LUNYEE (L5): zero after a homing
     // until reloaded (executedAfterHoming 'zero'); `$#` keeps the stored one.
     executedOffset() {
-        return this.offsetVoid && this.offsetVoid.executed ? { x: 0, y: 0, z: 0 } : this.workCoordinateOffsets[this.activeWCS];
+        const offset = this.offsetVoid && this.offsetVoid.executed ? { x: 0, y: 0, z: 0 } : this.workCoordinateOffsets[this.activeWCS];
+        return this.axisA ? { ...offset, a: this.axisAReportedOffset === null ? this.workCoordinateOffsets[this.activeWCS].a : this.axisAReportedOffset } : offset;
     }
 
     // Work offset the reports give (WCO:, WPos). LUNYEE (L5): zero after a homing until reloaded.
     reportedOffset() {
-        return this.offsetVoid && this.offsetVoid.reported ? { x: 0, y: 0, z: 0 } : this.workCoordinateOffsets[this.activeWCS];
+        const offset = this.offsetVoid && this.offsetVoid.reported ? { x: 0, y: 0, z: 0 } : this.workCoordinateOffsets[this.activeWCS];
+        return this.axisA ? { ...offset, a: this.axisAReportedOffset === null ? this.workCoordinateOffsets[this.activeWCS].a : this.axisAReportedOffset } : offset;
     }
 
     /**
@@ -2479,6 +2516,9 @@ class GrblSimulator {
      * @returns {string|null} Axis
      */
     outsideSoftLimits(position) {
+        if (this.axisA && this.settings[SETTINGS.SOFT_LIMITS_ENABLE] === 1 && (position.a < -this.settings[133] || position.a > 0)) {
+            return 'a';
+        }
         if (!this.profile || this.settings[SETTINGS.SOFT_LIMITS_ENABLE] !== 1) {
             return null;
         }
@@ -2516,6 +2556,11 @@ class GrblSimulator {
         this.activeWCS = 'G54';
         this.g92Offset = { x: 0, y: 0, z: 0 };
         this.offsetVoid = null;
+        if (this.axisA) {
+            this.machinePosition.a = 0;
+            this.g92Offset.a = 0;
+            this.axisAReportedOffset = null;
+        }
         this.homed = false;
         this.feedOverride = 100;
         this.rapidOverride = 100;
@@ -2549,6 +2594,10 @@ class GrblSimulator {
         this.activeWCS = 'G54';
         this.g92Offset = { x: 0, y: 0, z: 0 };
         this.offsetVoid = null;
+        if (this.axisA) {
+            this.g92Offset.a = 0;
+            this.axisAReportedOffset = null;
+        }
         this.feedOverride = 100;
         this.rapidOverride = 100;
         this.spindleOverride = 100;
@@ -2566,7 +2615,7 @@ class GrblSimulator {
      */
     runLunyeeHoming() {
         const startPosition = { ...this.machinePosition };
-        const endPosition = { x: 0, y: 0, z: 0 };
+        const endPosition = { x: 0, y: 0, z: 0, ...(this.axisA ? { a: startPosition.a } : {}) };
         const homingTime = this.profile.homingMs;
         this.#plannerBuffer.queue.push({
             endPosition,
@@ -2625,9 +2674,10 @@ class GrblSimulator {
         }
         const name = index === 0 ? this.activeWCS : ['G54', 'G55', 'G56', 'G57', 'G58', 'G59'][index - 1];
         const offset = this.workCoordinateOffsets[name];
+        const reportedA = this.axisA ? this.reportedOffset().a : null;
         const at = this.getPlannedEndPosition();
         const scale = this.parserState.units === 'G20' ? 25.4 : 1;
-        for (const axis of ['x', 'y', 'z']) {
+        for (const axis of (this.axisA ? ['x', 'y', 'z', 'a'] : ['x', 'y', 'z'])) {
             if (parsed.coords[axis] !== null) {
                 const value = parsed.coords[axis] * scale;
                 offset[axis] = level === 2 ? value : at[axis] - this.g92Offset[axis] - value;
@@ -2635,6 +2685,9 @@ class GrblSimulator {
         }
         if (name === this.activeWCS) {
             this.offsetVoid = null;
+            if (this.axisA && !this.axisAOriginApplies && parsed.coords.a !== null) {
+                this.axisAReportedOffset = reportedA;
+            }
         }
         this.reportWcoCounter = 0;
         this.updateWorkPosition();
