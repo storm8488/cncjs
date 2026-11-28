@@ -25,11 +25,7 @@ const losses = [
   ['WCO present without A', (b, state) => b.rep(state, { wco: b.wco, wcoA: null })],
   ['invalid WCO A', (b, state) => b.say('<' + state + '|MPos:-100,-100,-60,-180|FS:0,0|WCO:-105,-105,-12,bad>')],
   ['overflowed WCO A', (b, state) => b.say('<' + state + '|MPos:-100,-100,-60,-180|FS:0,0|WCO:-105,-105,-12,' + '9'.repeat(310) + '>')],
-  ['silence over 1 second', (b) => b.tick(1050)],
-  ['late good report before the delayed timer', (b, state) => {
-    b.now += 1001;
-    b.rep(state);
-  }]
+  ['silence over 1 second', (b) => b.tick(1050)]
 ];
 
 const running = async (paused = false) => {
@@ -101,6 +97,84 @@ describe.each([['running', false, 'Run'], ['paused', true, 'Hold:0']])('L4 latch
     restore(b);
     expect(b.state().axisA.aLost).toBe(true);
     expect(await b.codeOf(b.req('prepare', { operation: 'resume', revision: b.state().revision }))).toBe(LOST);
+  });
+});
+
+describe('L4 synchronous expiry before an outgoing command', () => {
+  test.each(['no timer serviced', 'timers serviced through 1000 ms'])('%s: confirmation at 1001 ms cannot resume without a new report', async (timing) => {
+    const b = await running(true);
+    const ticket = await b.req('prepare', { operation: 'resume', revision: b.state().revision });
+    const mark = b.c.commands.length;
+    const writes = b.c.written.length;
+    if (timing === 'timers serviced through 1000 ms') {
+      await b.tick(1000);
+      b.now += 1;
+    } else {
+      b.now += 1001;
+    }
+    // No injected report: the confirmation itself must close the delayed-supervisor window.
+    expect(await b.codeOf(b.req('resume', { nonce: ticket.nonce }))).toBe(LOST);
+    expect(b.state().axisA.aLost).toBe(true);
+    expect(b.c.written[writes]).toBe('!');
+    expect(b.c.written.slice(writes)).not.toContain('~');
+    expect(b.c.commands.slice(mark, mark + 2).map(([command]) => command)).toEqual(['feedhold', 'gcode:stop']);
+  });
+
+  test.each([1000, 1001])('preparation also refuses a %s ms old Hold report without running a timer', async (age) => {
+    const b = await running(true);
+    const revision = b.state().revision;
+    b.now += age;
+    expect(await b.codeOf(b.req('prepare', { operation: 'resume', revision }))).toBe(LOST);
+    expect(b.state().axisA.aLost).toBe(true);
+    expect(b.c.written).not.toContain('~');
+  });
+
+  test.each(['prepare', 'confirmation', 'after file reread'])('start %s refuses a 1100 ms old report before gcode:start', async (stage) => {
+    const b = await board();
+    const revision = b.state().revision;
+    const ticket = stage === 'prepare' ? null : await b.prepare();
+    if (stage === 'after file reread') {
+      const program = b.programs['l4.nc'];
+      Object.defineProperty(b.programs, 'l4.nc', { get: () => {
+        b.now += 1100;
+        return program;
+      } });
+    } else {
+      b.now += 1100;
+    }
+    const result = await b.codeOf(stage === 'prepare' ? b.req('prepare', { operation: 'start', revision }) : b.req('start', { nonce: ticket.nonce }));
+    expect(result).not.toBe(null);
+    expect(b.c.commands.some(([command]) => command === 'gcode:start')).toBe(false);
+    expect(b.c.written).not.toContain('START\n');
+    expect(b.state().axisA.aLost).not.toBe(true);
+  });
+
+  test.each(['feed', 'spindle', 'rapid'])('%s override cannot bypass the expired active watch', async (kind) => {
+    const b = await running();
+    const mark = b.c.commands.length;
+    b.now += 1001;
+    expect(await b.codeOf(b.req('override', { kind, value: kind === 'rapid' ? 25 : 10 }))).toBe(LOST);
+    expect(b.state().axisA.aLost).toBe(true);
+    expect(b.c.commands.slice(mark).some(([command]) => command === kind + 'Override')).toBe(false);
+    expect(b.c.commands.slice(mark, mark + 2).map(([command]) => command)).toEqual(['feedhold', 'gcode:stop']);
+  });
+
+  test('a still fresh report at 999 ms permits the confirmed Hold resume', async () => {
+    const b = await running(true);
+    const ticket = await b.req('prepare', { operation: 'resume', revision: b.state().revision });
+    b.now += 999;
+    await b.req('resume', { nonce: ticket.nonce });
+    expect(b.state().axisA.aLost).toBe(false);
+    expect(b.c.written.at(-1)).toBe('~');
+  });
+
+  test.each([false, true])('a late report still latches the loss before restoring freshness, paused=%s', async (paused) => {
+    const b = await running(paused);
+    const mark = b.c.commands.length;
+    b.now += 1001;
+    b.rep(paused ? 'Hold:0' : 'Run');
+    expect(b.state().axisA.aLost).toBe(true);
+    expect(b.c.commands.slice(mark, mark + 2).map(([command]) => command)).toEqual(['feedhold', 'gcode:stop']);
   });
 });
 

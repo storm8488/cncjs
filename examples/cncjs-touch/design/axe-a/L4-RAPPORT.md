@@ -80,3 +80,42 @@ Traces locales : `output/axis-a-l4/logs/output-l4-jest-final.log`, `output/axis-
 Restent à réaliser par l’opérateur, dans l’ordre détaillé dans le protocole : **T5 au repos depuis 10 s**, puis seulement déclaration `holds:true` ; pas jusqu’à MPos A=−180 et nouveau « Zéro A ici » après la lecture de `$1=255` ; T9 A90/F360 chronométré (15 s nominales) ; indexage quatre faces mandrin vide/fraise en l’air ; vrai petit export Aspire enroulé relevé de 10 mm en Z ; enfin bois tendre.
 
 Le couple réel, la tenue sous coupe, les pas perdus, la métrique d’avance du binaire, le volume balayé, la cadence réelle A/WCO, l’effet physique de `!`/reset, les bornes T7, la connexion série réelle et l’usage tactile de la tablette ne sont pas validés par ces tests. Aucun fichier Aspire enroulé réel n’a été fourni : le corpus L4 est synthétique. T4/T8 et les autres préalables non encore acquis restent ceux du protocole L2/L3.
+
+## Après l'avis 17
+
+28 novembre 2026, corrections dans l’arbre fourni à partir de `b0613de0`, sans commit ni accès à `.git`. Aucun contact machine ni réseau `192.168.x.x`. Les résultats ci-dessous remplacent les chiffres de vérification précédents pour cet état de l’arbre.
+
+1. **Séparateurs internes.** Avec A configuré, l’analyse refuse les caractères de contrôle C0/C1 et U+2028/U+2029 sur le texte brut, avant retrait des commentaires et espaces, même dans un commentaire ou une ligne autrement vide. Un unique CR exactement final reste admis : les fichiers Windows CRLF et les octets historiques au vrai Sender sont conservés. Le cas `G0A90\rG21G90G94` est refusé à la préparation et à la confirmation du départ.
+2. **Fraîcheur vérifiée à l’émission.** Départ et reprise exigent synchroniquement un rapport A complet âgé de **moins de 1 000 ms** (999 admis, 1 000 refusé). Une veille active expirée pose `aLost`, envoie `!`, vide la file feeder puis arrête le workflow avant de refuser l’envoi. La minuterie historique à 50 ms reste une protection supplémentaire, avec perte au-delà de 1 s. Les gardes couvrent les actions Touch et sockets, les six chemins série du vrai contrôleur, les reprises directes et les lignes Sender/feeder libérées par un `ok`. Les commandes de sécurité et demandes de statut restent accessibles. Le départ est revalidé après les événements configurés et avant `workflow.start`; le hook est retiré avec son enregistrement. La régression de reprise n’injecte plus de rapport avant la confirmation à 1 001 ms. Le banc du vrai contrôleur vérifie `!` avant son véritable événement `stop`, sans imposer lui-même l’arrêt.
+3. **Écritures console normalisées.** Le helper commun utilise le même retrait des commentaires que l’envoi, retire les espaces et passe en majuscules avant la détection. Il couvre `$1 0 3=10`, `(note)$1=25`, `$RST`, `$N…=`, `$I=…` et les autres affectations `$…=`; `$J=` reste une commande de jog. Les chemins socket brut, `write`, `writeln`, `gcode` texte/tableau et macro sont observés. Au point d’émission, un observateur par flux assemble aussi les écritures brutes fragmentées, tient compte des caractères temps réel et du reset, et borne son tampon à 1 024 caractères avec invalidation prudente en cas de dépassement. Une bannière de reset externe vide aussi ce tampon : un ancien commentaire incomplet ne peut pas masquer l’écriture de la nouvelle session. Toute écriture détectée invalide les réglages A suivis, les unités et le repérage avant émission : nouvelle preuve et zéro seuls ne suffisent plus. Il faut relire `$$`, puis refaire le zéro A. Aucun changement d’`origin-a.js` n’est nécessaire.
+
+### Contre-épreuves avant/après
+
+Les tests utilisent le vrai parseur et le vrai service; les vérifications d’émission utilisent aussi le vrai contrôleur et Sender, avec transport en mémoire uniquement. Les attentes historiques n’ont pas été assouplies.
+
+| Régression | Avant sa correction | Après correction |
+|---|---|---|
+| Séparateurs, fichier `axis-a-l4-separators.test.js` | 26 échecs, 18 réussites | **44/44**; **260/260** avec les suites programme et sender |
+| Fraîcheur, pertes et vrai contrôleur/simulateur | 14 échecs, 70 réussites | **90/90** dans les deux suites finales, dont 75 pertes et 15 contrôleur/simulateur |
+| Commande feeder restante après perte, test ajouté lors de la relecture | 1 échec, 13 tests non sélectionnés | Régression réussie, incluse dans les 15 tests contrôleur/simulateur |
+| Console masquée, première matrice service | 11 échecs, 9 réussites | Régressions réussies dans la suite console finale |
+| Écritures directes du contrôleur avant le hook série | 10 échecs, 42 réussites | Régressions réussies dans la suite console finale |
+| Écritures fragmentées et tampon borné avant l’observateur | 7 échecs, 59 réussites | 66/66 à cette étape |
+| Commentaire fragmenté puis reset externe avant une nouvelle écriture | 2 échecs, 66 réussites | **68/68** dans `axis-a-l4-console-writes.test.js` |
+
+Les étapes rouges sont distinctes : leurs nombres ne s’additionnent pas comme des tests uniques. Le total de la suite large augmente de **133 tests** par rapport aux 3 210 du lot L4 initial.
+
+### Vérification après correction
+
+| Commande | Résultat |
+|---|---|
+| `npx.cmd jest src/server/services/touch src/server/services/cncengine src/server/api src/server/controllers grbl-simulator --coverage=false` | **98 suites, 3 343 tests réussis**, aucun échec; 89,405 s; sortie 0 |
+| `node examples/cncjs-touch/verify-project.cjs` | **239/239 contrôles réussis**, sortie 0 |
+| `node examples/cncjs-touch/test-axis-a-l2.cjs` | **81 contrôles réussis**, sortie 0 |
+| `node examples/cncjs-touch/test-axis-a-l3.cjs` | **153 contrôles réussis**, banc cascade réussi, sortie 0 |
+| `node examples/cncjs-touch/test-axis-a-l4.cjs` | **516 contrôles réussis**, sortie 0 |
+| `npx.cmd eslint` sur les **8 fichiers `src/server` touchés** | **0 erreur, 1 avertissement préexistant** `dot-notation` sur `$13` dans `GrblController.js:769`; sortie 0 |
+
+Les huit fichiers serveur sont `lib/grbl-setting-write.js`, `controllers/Grbl/GrblController.js`, `services/touch/{rotary-program,axis-a-program,job-service}.js` et `services/touch/__tests__/axis-a-l4-{separators,loss,console-writes}.test.js`. Le banc `grbl-simulator/__tests__/axis-a-l4-programs.test.js` est également complété.
+
+Traces finales : `output/axis-a-l4-avis17/{jest-final,verify-project-final,eslint-final,l2,l3,l4}.log`. Preuves rouges/vertes : `output/axis-a-l4-avis17/separators-{before,after}.log`, `output/axis-a-l4/avis17/freshness-{red,queue-red,green}.log`, `output/axis-a-l4/logs/avis17-console-{red,controller-red,green,fragments-red,fragments-green,banner-red,banner-green}.log`. Le premier passage `verify-project.log` conserve deux échecs de chargement natif Node dus à une extension `.js` manquante dans les nouveaux imports, corrigée avant le passage final. Les limites matérielles et essais opérateur indiqués plus haut restent inchangés; aucun déploiement n’a eu lieu.

@@ -167,6 +167,30 @@ class GrblController {
     // Workflow
     workflow = null;
 
+    // Synchronous guards at the actual serial boundary, including queued lines.
+    // The owner removes its own guard when its controller record is disposed.
+    writeGuards = new Set();
+
+    addWriteGuard(guard) {
+      this.writeGuards.add(guard);
+    }
+
+    removeWriteGuard(guard) {
+      this.writeGuards.delete(guard);
+    }
+
+    allowsWrite(data, command) {
+      return Array.from(this.writeGuards).every((guard) => guard(data, command) !== false);
+    }
+
+    writeToSerial(data) {
+      if (!this.allowsWrite(data)) {
+        return false;
+      }
+      this.connection.write(data);
+      return true;
+    }
+
     constructor(engine, options) {
       if (!engine) {
         throw new Error('engine must be specified');
@@ -353,7 +377,7 @@ class GrblController {
           source: WRITE_SOURCE_FEEDER
         });
 
-        this.connection.write(line + '\n');
+        this.writeToSerial(line + '\n');
         log.silly(`> ${line}`);
       });
       this.feeder.on('hold', noop);
@@ -485,7 +509,7 @@ class GrblController {
           return;
         }
 
-        this.connection.write(line + '\n');
+        this.writeToSerial(line + '\n');
         log.silly(`> ${line}`);
       });
       this.sender.on('hold', noop);
@@ -854,7 +878,7 @@ class GrblController {
       // Restrict the function to execute once within the specified time interval, occurring only on the trailing edge of the timeout.
       const queryActivity = _.throttle(() => {
         if (this.isOpen()) {
-          this.connection.write('?');
+          this.writeToSerial('?');
         }
       }, 2000, {
         // For grbl-Mega, it is essential to allow a specific delay before querying the status report to avoid blocking the connection.
@@ -892,7 +916,7 @@ class GrblController {
         if (this.isOpen()) {
           this.actionMask.queryStatusReport = true;
           this.actionTime.queryStatusReport = now;
-          this.connection.write('?');
+          this.writeToSerial('?');
         }
       };
 
@@ -931,7 +955,7 @@ class GrblController {
           this.actionMask.queryParserState.state = true;
           this.actionMask.queryParserState.reply = false;
           this.actionTime.queryParserState = now;
-          this.connection.write('$G\n');
+          this.writeToSerial('$G\n');
         }
       }, 500);
 
@@ -1399,7 +1423,15 @@ class GrblController {
           this.command('gcode:start');
         },
         'gcode:start': () => {
+          if (!this.allowsWrite(null, 'gcode:start')) {
+            return;
+          }
           this.event.trigger('gcode:start');
+
+          // An event macro can synchronously change settings or the captured proof.
+          if (!this.allowsWrite(null, 'gcode:start')) {
+            return;
+          }
 
           this.workflow.start();
 
@@ -1453,9 +1485,14 @@ class GrblController {
           this.command('gcode:resume');
         },
         'gcode:resume': () => {
+          if (!this.allowsWrite('~', 'gcode:resume')) {
+            return;
+          }
           this.event.trigger('gcode:resume');
 
-          this.write('~');
+          if (this.write('~') === false) {
+            return;
+          }
           this.workflow.resume();
         },
         'feeder:feed': () => {
@@ -1466,7 +1503,9 @@ class GrblController {
           if (this.workflow.state === WORKFLOW_STATE_RUNNING) {
             return;
           }
-          this.write('~');
+          if (this.write('~') === false) {
+            return;
+          }
           this.feeder.unhold();
           this.feeder.next();
         },
@@ -1969,7 +2008,7 @@ class GrblController {
       // Assertion check
       if (this.isClose()) {
         log.error(`Serial port "${this.options.port}" is not accessible`);
-        return;
+        return false;
       }
 
       const cmd = data.trim();
@@ -1980,8 +2019,11 @@ class GrblController {
         ...context,
         source: WRITE_SOURCE_CLIENT
       });
-      this.connection.write(data);
-      log.silly(`> ${data}`);
+      const written = this.writeToSerial(data);
+      if (written) {
+        log.silly(`> ${data}`);
+      }
+      return written;
     }
 
     writeln(data, context) {

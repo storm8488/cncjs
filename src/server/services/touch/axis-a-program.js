@@ -37,8 +37,13 @@ export const createAxisAProgram = ({ config, clock, conflict, axisAView, axisASe
   const configValues = () => ({ holds: config.get('touch.axisA.holds'), qualified103: config.get('touch.axisA.qualified103') });
   const held = (c, r) => axisASettings(c, r).$1 === 255 && config.get('touch.axisA.holds') === true;
   const guard = (c, r, resume = false) => {
+    emissionReady(c, r);
     if (resume && r.aLost) {
       throw error('ETOUCH_START_ROTARY_LOST');
+    }
+    const at = r.axisA && r.axisA.pos && r.axisA.pos.at;
+    if (!Number.isFinite(at) || clock() < at || clock() - at >= MAX_AGE) {
+      throw error('ETOUCH_AXIS_A_UNKNOWN');
     }
     const a = axisAView(c, r);
     if (a.state !== 'available' || !Number.isFinite(a.mpos) || !Number.isFinite(a.wco)) {
@@ -94,16 +99,29 @@ export const createAxisAProgram = ({ config, clock, conflict, axisAView, axisASe
   const disarm = (r) => {
     r.rotaryWatch = null;
   };
-  const supervise = (c, r) => {
+  const supervise = (c, r, emitting = false) => {
     const watch = r.rotaryWatch;
     if (!watch || r.aLost) {
       return;
     }
     const cfg = configValues();
     const settings = axisASettings(c, r);
-    if (clock() - watch.last > MAX_AGE || clock() < watch.last || cfg.holds !== true || cfg.qualified103 !== watch.qualified103 ||
+    const age = clock() - watch.last;
+    if (!Number.isFinite(watch.last) || age > MAX_AGE || (emitting && age >= MAX_AGE) || age < 0 ||
+        cfg.holds !== true || cfg.qualified103 !== watch.qualified103 ||
         AXIS_A_SETTINGS.some((key) => settings[key] !== watch.settings[key])) {
       lose(c, r);
+    }
+  };
+  // Timers and status reports may both be delayed. Every authorized emission checks
+  // the captured report synchronously; a run's latch survives the stop/disarm callback.
+  const emissionReady = (c, r) => {
+    if (!active(r)) {
+      return;
+    }
+    supervise(c, r, true);
+    if (r.aLost) {
+      throw error('ETOUCH_START_ROTARY_LOST');
     }
   };
   const arm = (c, r) => {
@@ -192,5 +210,5 @@ terminal: false
       throw error('ETOUCH_ROTARY_ANALYSIS');
     }
   };
-  return { ready, arm, disarm, active, lose, status, setting, invalidate, held, configValues, configChanged, sent, analysisReady, error };
+  return { ready, emissionReady, arm, disarm, active, lose, status, setting, invalidate, held, configValues, configChanged, sent, analysisReady, error };
 };

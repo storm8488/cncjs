@@ -16,7 +16,9 @@ import { checkProgram } from './program-check.js';
 // eslint-disable-next-line import/extensions
 import { durationOf, createRunTime } from './program-time.js';
 // eslint-disable-next-line import/extensions
-import { createControl, SAFE_ACTIONS } from './control.js';
+import { createControl, SAFE_ACTIONS, safeWrite } from './control.js';
+// eslint-disable-next-line import/extensions
+import { hasGrblSettingWrite, createGrblSettingWriteObserver } from '../../lib/grbl-setting-write.js';
 // eslint-disable-next-line import/extensions
 import { createMotion, maxFeedOf, machinePositionKnown, MAX_JOG_MS, MIN_FEED, envelopeOf, limitsAt, usableOf } from './motion.js';
 // eslint-disable-next-line import/extensions
@@ -600,6 +602,10 @@ export const createService = (store, config, clock = monotonic, options = {}) =>
         changed();
       };
       r.reset = (payload) => {
+        // An external reset abandons the board's partial input just like a sent ^X.
+        if (r.rotaryObserveSettingWrite) {
+          r.rotaryObserveSettingWrite('\x18');
+        }
         rotary.lose(c, r);
         endSettingsRead(r);
         r.settingsAttempts = 0;
@@ -788,8 +794,35 @@ export const createService = (store, config, clock = monotonic, options = {}) =>
         c.sender.prependListener('data', r.rotarySent);
       }
       r.rotarySettingWrite = (line) => axisAConsoleWrite(c, r, line);
-      if (c.feeder && typeof c.feeder.on === 'function') {
-        c.feeder.on('data', r.rotarySettingWrite);
+      if (typeof c.addWriteGuard !== 'function' && c.feeder && typeof c.feeder.prependListener === 'function') {
+        c.feeder.prependListener('data', r.rotarySettingWrite);
+      }
+      if (typeof c.addWriteGuard === 'function') {
+        r.rotaryObserveSettingWrite = createGrblSettingWriteObserver();
+        r.rotaryWriteGuard = (data, command) => {
+          const safe = data !== null && safeWrite(data);
+          const watched = rotary.active(r);
+          try {
+            if (!safe) {
+              rotary.emissionReady(c, r);
+              if (command === 'gcode:start') {
+                rotary.ready(c, r);
+              }
+              if (r.aLost && (command === 'gcode:resume' || String(data).includes('~'))) {
+                return false;
+              }
+            }
+          } catch (err) {
+            // Sender/feeder callbacks run in the parser's stack. Stop and suppress
+            // the write without throwing through the serial receive callback.
+            return false;
+          }
+          if (data !== null) {
+            axisAConsoleWrite(c, r, data, r.rotaryObserveSettingWrite(data));
+          }
+          return safe || !watched || !r.aLost;
+        };
+        c.addWriteGuard(r.rotaryWriteGuard);
       }
       // A new run of the loaded program (also started from CNCjs on the PC) starts
       // clean: the end, stop, restart and probe of an earlier run do not apply to it.
@@ -910,6 +943,9 @@ export const createService = (store, config, clock = monotonic, options = {}) =>
 
   const remove = (c, r) => {
     rotary.disarm(r);
+    if (r.rotaryWriteGuard) {
+      c.removeWriteGuard(r.rotaryWriteGuard);
+    }
     r.angularReferenceA = false;
     endSettingsRead(r);
     records.delete(c);
@@ -1164,6 +1200,11 @@ modalFresh,
     stop: (c, r) => {
       r.ticket = null;
       const plan = haltPlan(c);
+      // workflow.stop rewinds the program, but leaves the feeder queue intact.
+      // Drop it before disarming: a late ok must not send its next old command.
+      if (c.feeder && typeof c.feeder.reset === 'function') {
+        c.feeder.reset();
+      }
       c.command('gcode:stop');
       // The mandatory ! was already sent. Reuse the existing wait-for-rest/reset path.
       halt(c, plan === 'reset' ? 'reset' : 'settle');
@@ -1175,8 +1216,8 @@ actor: SYSTEM,
 reason: 'Axe A perdu pendant le programme : arrêt demandé.' });
     }
   });
-  const axisAConsoleWrite = (c, r, line) => {
-    if ((axisAEnabled(config) || rotary.active(r)) && /(?:^|[\r\n])\s*\$\s*\d+\s*=/.test(String(line))) {
+  const axisAConsoleWrite = (c, r, line, settingWrite = hasGrblSettingWrite(line)) => {
+    if ((axisAEnabled(config) || rotary.active(r)) && settingWrite) {
       rotary.invalidate(r);
       rotary.lose(c, r);
       axisAReadSettings.delete(r);
@@ -2111,6 +2152,12 @@ overrides: overridesOf(controllerStatus(c)),
       const feeder = c.feeder.toJSON();
       if (t.oks >= 2 && !feeder.queue && !feeder.pending) {
         t.done();
+        try {
+          rotary.ready(c, r, true);
+        } catch (err) {
+          reject(err);
+          return;
+        }
         c.command('gcode:resume');
         resolve({ message: 'Broche relancée (' + restart.mode + ' S' + restart.speed + '), reprise demandée.' });
         return;
@@ -2557,6 +2604,9 @@ overrides: overridesOf(controllerStatus(c)),
       }
     }
     const stopping = ['pause', 'stop', 'spindleStop'].includes(a) || (a === 'motion' && body.operation === 'jog-stop');
+    if (!stopping) {
+      rotary.emissionReady(c, r);
+    }
     let originACancelled = false;
     // A stop ends the D2 transaction where it is: nothing more is written by it.
     if (stopping) {
@@ -3217,6 +3267,13 @@ overrides: overridesOf(controllerStatus(c)),
     }
     const c = controllers()[port];
     const r = c && records.get(c);
+    if (r) {
+      try {
+        rotary.emissionReady(c, r);
+      } catch (err) {
+        return err;
+      }
+    }
     if (r && r.settingsRead) {
       return settingsReading();
     }

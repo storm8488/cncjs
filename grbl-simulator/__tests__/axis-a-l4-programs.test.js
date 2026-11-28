@@ -188,4 +188,105 @@ describe('L4 programs through the real controller and simulator', () => {
     expect(sim.machinePosition).toEqual(stopped);
     expect(history.some((entry) => entry.event === 'stop')).toBe(true);
   });
+
+  test('expired Hold confirmation stops the real controller synchronously without a report or a supervisor tick', async () => {
+    await ready(INDEX);
+    await confirmed('start');
+    expect(await until(() => sim.machineState === 'Run' && sim.motionState.endPosition.a !== sim.motionState.startPosition.a)).toBe(true);
+    await req('pause');
+    expect(await until(() => c.runner.state.status.activeState === 'Hold')).toBe(true);
+    c.runner.parse(sim.generateStatusReport().trim());
+    const ticket = await req('prepare', { operation: 'resume', revision: state().revision });
+    const generation = state().generation;
+    const mark = written.length;
+    const commands = jest.spyOn(c, 'command');
+    const stopEvents = [];
+    c.workflow.on('stop', () => stopEvents.push(written.length));
+    // Only wall-clock time changes. No timer, status reply or fake workflow transition runs.
+    jest.setSystemTime(Date.now() + 1001);
+    await expect(service.action({ port: 'L4-SIM', generation, transportId: 'l4', action: 'resume', nonce: ticket.nonce }, OP))
+      .rejects.toMatchObject({ code: 'ETOUCH_START_ROTARY_LOST' });
+    expect(written.slice(mark)[0]).toBe('!');
+    expect(written.slice(mark)).not.toContain('~');
+    expect(commands.mock.calls.slice(0, 2).map(([command]) => command)).toEqual(['feedhold', 'gcode:stop']);
+    expect(stopEvents).toEqual([mark + 1]);
+    expect(c.workflow.state).toBe('idle');
+    expect(state().axisA.aLost).toBe(true);
+    c.runner.parse(sim.generateStatusReport().trim());
+    expect(state().axisA.aLost).toBe(true);
+    await expect(req('prepare', { operation: 'resume', revision: state().revision })).rejects.toMatchObject({ code: 'ETOUCH_START_ROTARY_LOST' });
+    commands.mockRestore();
+  });
+
+  test.each(['sender after ok', 'feeder command', 'direct realtime write', 'gcode:resume', 'gcode:start', 'feeder:start'])('%s checks freshness at the real serial write boundary', async (path) => {
+    const program = ['G21 G90 G94 G54', 'G0 X0 Y0 Z5']
+      .concat(Array.from({ length: 40 }, (_, i) => 'G1 A' + (i + 1) + ' F360'), ['M30']).join('\n');
+    await ready(program);
+    await confirmed('start');
+    if (path === 'gcode:resume' || path === 'feeder:start') {
+      await req('pause');
+      expect(await until(() => c.runner.state.status.activeState === 'Hold')).toBe(true);
+    }
+    c.runner.parse(sim.generateStatusReport().trim());
+    expect(c.sender.state.sent).toBeLessThan(c.sender.state.total);
+    const mark = written.length;
+    jest.setSystemTime(Date.now() + 1001);
+    if (path === 'sender after ok') {
+      // The real parser's ok handler requests the next Sender line, without any timer.
+      c.runner.parse('ok');
+    } else if (path === 'feeder command') {
+      c.command('gcode', 'G1 A80 F360');
+    } else if (path === 'direct realtime write') {
+      c.write('~');
+    } else {
+      c.command(path);
+    }
+    expect(written.slice(mark)[0]).toBe('!');
+    expect(written.slice(mark)).not.toContain('~');
+    expect(written.slice(mark).some((line) => /^G1/.test(line))).toBe(false);
+    expect(c.workflow.state).toBe('idle');
+    expect(state().axisA.aLost).toBe(true);
+  });
+
+  test('disposing the service detaches its serial guard from the real controller', async () => {
+    await ready(INDEX);
+    await confirmed('start');
+    service.dispose();
+    const mark = written.length;
+    jest.setSystemTime(Date.now() + 1001);
+    c.write('~');
+    expect(written.slice(mark)).toEqual(['~']);
+  });
+
+  test('expiry clears queued feeder commands before a late ok can release the second line', async () => {
+    await ready(INDEX);
+    await confirmed('start');
+    c.runner.parse(sim.generateStatusReport().trim());
+    const mark = written.length;
+    jest.setSystemTime(Date.now() + 1001);
+    c.command('gcode', ['G1 A80 F360', 'G1 A90 F360']);
+    // Do not call list()/state() or run any timer before the subsequent parser callback.
+    c.runner.parse('ok');
+    expect(written.slice(mark)[0]).toBe('!');
+    expect(written.slice(mark)).not.toContain('G1 A80 F360\n');
+    expect(written.slice(mark)).not.toContain('G1 A90 F360\n');
+    expect(c.feeder.toJSON().queue).toBe(0);
+    expect(c.workflow.state).toBe('idle');
+    expect(state().axisA.aLost).toBe(true);
+  });
+
+  test('a start event callback cannot age out the proof and then start the real workflow', async () => {
+    await ready(INDEX);
+    c.runner.parse(sim.generateStatusReport().trim());
+    const trigger = c.event.trigger.bind(c.event);
+    const event = jest.spyOn(c.event, 'trigger').mockImplementation((name, ...args) => {
+      trigger(name, ...args);
+      if (name === 'gcode:start') jest.setSystemTime(Date.now() + 1001);
+    });
+    const mark = written.length;
+    c.command('gcode:start');
+    expect(c.workflow.state).toBe('idle');
+    expect(written.slice(mark)).toEqual([]);
+    event.mockRestore();
+  });
 });

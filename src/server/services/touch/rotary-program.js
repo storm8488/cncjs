@@ -70,11 +70,21 @@ export const analyzeRotaryProgram = (source) => {
   let line = 0;
   const rawLines = String(source).split('\n');
   rawLines.forEach((raw) => {
-    if (!raw.trim()) {
+    // Sender splits only on LF. A CR anywhere else can become another Grbl block;
+    // other control/Unicode separators must not disappear during compact interpretation.
+    // A single terminal CR is the existing Windows line ending, left untouched for sending.
+    const body = raw.endsWith('\r') ? raw.slice(0, -1) : raw;
+    // eslint-disable-next-line no-control-regex
+    const control = /[\x00-\x1f\x7f-\x9f\u2028\u2029]/.test(body);
+    if (!raw.trim() && !control) {
       return;
     }
     line++;
     const refuse = (reason, params) => refusals.push(rotaryRefusal(line, reason, params));
+    if (control) {
+      refuse('syntax');
+      return;
+    }
     // Raw expressions can change the comment structure. Refuse before stripping or evaluating.
     if (/[\[#]/.test(raw)) {
       refuse('expression');
