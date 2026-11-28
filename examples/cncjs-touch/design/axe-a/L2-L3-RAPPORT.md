@@ -1,8 +1,8 @@
-# Axe A — correction L1, zéro L2 et pas L3, suites de l'avis Astra 10
+# Axe A — correction L1, zéro L2 et pas L3, suites de l'avis Astra 11
 
-28 novembre 2026. Travail local dans `cncjs-wt/A`, branche vérifiée `feat/axe-A`, HEAD `843b805203d044047a541c81b933b0c0f5e30c7b`. Les lots L2/L3 sont déjà commités en `41b059c1` ; `843b8052` corrige leur banc navigateur. Cette passe corrige l'avis 10, sans commit, sans modification de `.git`, sans accès à la carte ni à la tablette. Les commandes des tests sont reçues par des contrôleurs fictifs et le vrai parseur Grbl de CNCjs.
+28 novembre 2026. Travail local dans `cncjs-wt/A`, branche vérifiée `feat/axe-A`, HEAD `e1891fce8ae0fa71c9f57406943b076584464d23`. Les lots L2/L3 sont déjà commités en `41b059c1` ; `e1891fce` contient les corrections de l'avis 10. Cette passe corrige uniquement le DANGER interligne de l'avis 11, sans commit, sans modification de `.git`, sans accès à la carte ni à la tablette. Les commandes des tests sont reçues par des contrôleurs fictifs et le vrai parseur Grbl de CNCjs.
 
-Les avis complets [Astra 9](AXE-A-AVIS-ASTRA-9.md) et [Astra 10](AXE-A-AVIS-ASTRA-10.md) sont recopiés avec titre et chemins relatifs. L'avis 9 sur `d55c4714` reste « à réaliser » : ses recommandations de cache et d'analyse asynchrone ne font pas partie des corrections demandées ici.
+Les avis complets [Astra 9](AXE-A-AVIS-ASTRA-9.md), [Astra 10](AXE-A-AVIS-ASTRA-10.md) et [Astra 11](AXE-A-AVIS-ASTRA-11.md) sont recopiés avec titre et chemins relatifs. L'avis 9 sur `d55c4714` reste « à réaliser » : ses recommandations de cache et d'analyse asynchrone ne font pas partie des corrections demandées ici.
 
 ## Faits fournis par l'opérateur
 
@@ -11,6 +11,16 @@ Le moteur A tourne ; un `G91 G1 A-360` fait un tour complet au repère. Échelle
 T4 (`$J=` A), T8 (`G10 L20 P1 A0`) et T7 (bornes réellement appliquées par le firmware) restent à faire. La nouvelle instruction de l'opérateur remplace le préalable T7 de la conception : Touch suppose conservativement une course A dans `[-$133, 0]`, sans tirer de conclusion de la prise d'origine XYZ.
 
 ## Réalisation
+
+### Avis 11 — erreur carte entre deux lignes
+
+Le palpage bloc refuse désormais `probing.error` dans `waitFor()` et `ensure()`, avec un dernier contrôle avant la création du suivi et l'écriture suivante. Le motif `ETOUCH_PROBE_ERROR` et son numéro carte sont conservés. La garde A continue de laisser les erreurs pendant une ligne au traitement historique de `quiet()` ; aucun arrêt matériel supplémentaire n'est introduit pour ces refus.
+
+Le palpage plaque présentait le même défaut de traitement : `awaitProof()` ignorait l'erreur, puis `write()` laissait la garde A remplacer le motif. Les deux points refusent maintenant l'erreur carte avant les autres contrôles et avant l'écriture.
+
+Le cadrage laser/CNC perdait les erreurs interlignes après le retrait du suivi de la ligne dans `settle()`. Un suivi conservé pendant le cadrage mémorise ces erreurs et est retiré dans `endFrame()`. Le CNC vérifie l'erreur même si l'arrivée a déjà été validée ; `sendNext()` la revérifie avant toute nouvelle écriture. Le laser conserve son traitement de fin de ligne. Les motifs `error:15`/`error:20` restent visibles ; l'invalidation CNC pour `error:15` reste unique, sans invalidation ajoutée pour `error:20`.
+
+Les quatre contre-épreuves demandées pour le bloc, les quatre équivalents plaque et les huit équivalents laser/CNC utilisent le vrai parseur : `error:15` ou `error:20`, A toujours absent ou revenu avant supervision. Deux cas bloc isolent l'attente sans nouveau M5 et l'erreur arrivée après résolution de l'attente, avant sa continuation d'écriture. Quatre témoins de cadrage avec A stable prouvent aussi l'arrêt lorsque la garde A n'intervient pas. Les tests historiques et leurs attentes ne sont pas modifiés.
 
 ### L1 — démarrage tardif de l'enregistrement
 
@@ -62,10 +72,16 @@ Le simulateur conserve trois axes par défaut. Option `axisA:true` : quatrième 
 
 ## Fichiers de cette passe
 
+- Serveur (3) : `src/server/services/touch/{block-probe,plate-probe,motion}.js`.
+- Bancs serveur (3) : nouveaux `axis-a-block-interline.test.js`, `axis-a-plate-interline.test.js`, `axis-a-frame-between-lines.test.js` sous `src/server/services/touch/__tests__/`.
+- Documentation (2) : avis 11 et ce rapport. **8 fichiers non commités** ; aucune modification de page, de réglage, de service commun ou de parseur.
+
+## Fichiers de la passe avis 10 (historique)
+
 - Serveur (5) : `src/server/controllers/Grbl/GrblRunner.js`, `src/server/services/touch/{job-service,plate-probe,block-probe,motion}.js`.
 - Bancs serveur (4) : nouveaux `axis-a-settings-review.test.js`, `axis-a-board-errors.test.js` ; ajouts dans `axis-a-origin.test.js` et `support/c1-bench.js`.
 - Page et bancs (4) : `touch/real-motion.js`, `touch/i18n-messages-origin.js`, `test-axis-a-l3.cjs`, `test-axis-a-l2-l3-browser.cjs` sous `examples/cncjs-touch/`.
-- Documentation (3) : les avis 9/10 et ce rapport. Les 16 fichiers restent non commités.
+- Documentation (3) : les avis 9/10 et ce rapport. Ces 16 fichiers ont été intégrés à `e1891fce` avant la présente passe.
 
 ## Fichiers des lots L2/L3 initiaux
 
@@ -78,7 +94,32 @@ Le simulateur conserve trois axes par défaut. Option `axisA:true` : quatrième 
 - Attentes de cache uniquement : `test-preview-worker.cjs`, `test-preview-3d.cjs`, `test-connect-cnc.cjs`, `test-v2-gate.cjs`, `test-v2-i18n.cjs`, `test-v2-observation-lifecycle.cjs`, `test-more-screen.cjs`, `test-transverse-screen.cjs`, `test-program-analysis.cjs`.
 - Documentation : ce rapport et `design/refonte/PROTOCOLE-ESSAI.md`.
 
-## Vérifications de l'avis 10
+## Vérifications de l'avis 11
+
+**22 nouvelles contre-épreuves : 22 échecs sur le code `e1891fce`, puis 22 réussites après correction.** Les quatre cas bloc demandés reproduisent chacun l'écriture indue `G53 G1 Z-23 F500` avant l'arrêt.
+
+| Contre-épreuves | `e1891fce` | Corrigé |
+|---|---|---|
+| Bloc : 2 erreurs × A absent/revenu | **4/4 échecs**, un retrait Z supplémentaire par cas | **4/4 réussites**, motif carte, aucun retrait |
+| Bloc : sans nouveau M5 ; erreur après résolution de l'attente | **2/2 échecs**, attente laissée ouverte ou retrait envoyé | **2/2 réussites**, refus dans l'attente ou avant sa continuation d'écriture |
+| Plaque : 2 erreurs × A absent/revenu | **4/4 échecs de motif**, aucun retrait grâce à la garde A persistante | **4/4 réussites**, motif carte conservé |
+| Cadrage laser/CNC : 2 erreurs × A absent/revenu | **8/8 échecs de motif**, aucun mouvement suivant grâce à A | **8/8 réussites**, motif carte conservé |
+| Cadrage laser/CNC : 2 erreurs, A stable | **4/4 échecs**, une ligne `$J` supplémentaire par cas | **4/4 réussites**, aucune ligne suivante |
+
+Comparaison avec **`41b059c1`** : chaque module concerné a été chargé depuis `git show` par un transformateur Jest temporaire, en mémoire, sans remplacement des sources de travail ni changement de branche. Les assertions de motif ont été distinguées des assertions d'écriture pour cette référence historique, dont la garde A remplaçait déjà le motif carte. Bloc : **6/6 écritures identiques** ; plaque : **4/4 écritures identiques** (nettoyage modal `G0` sans coordonnée seulement après l'erreur). Cadrage avec A absent/revenu : **8/8 sans mouvement supplémentaire** pour les deux versions. A stable : `41b059c1` envoyait encore **1 mouvement dans chacun des 4 cas**, contre **0 après correction**. Ainsi **aucune écriture de mouvement de plus que `41b059c1` dans les 22 scénarios**.
+
+| Commande / portée | Résultat observé |
+|---|---|
+| `npx.cmd jest src/server/services/touch src/server/services/cncengine src/server/api grbl-simulator --coverage=false` | **81/81 suites, 2277/2277 tests réussis, 0 échec, 0 instantané Jest**, sortie 0 ; **93,168 s**. |
+| `node examples/cncjs-touch/verify-project.cjs` | **238/238 contrôles réussis**, sortie 0. |
+| `npx.cmd eslint` sur les **6 fichiers JavaScript** de cette passe | **0 erreur, 0 avertissement**, sortie 0. |
+| `git diff --check` en lecture seule ; intégrité de la copie d'avis | **0 erreur** ; corps de l'avis 11 identique à la source après conversion des liens. HEAD inchangé. |
+
+Les six tests de l'avis 10 sur les erreurs pendant une ligne passent toujours, sans adaptation de leurs attentes. Les nouveaux tests cadrage vérifient aussi le retrait de l'écouteur d'erreur à la fin et l'invalidation CNC exactement une fois pour `error:15`, jamais pour `error:20`. Relecture indépendante des trois correctifs : aucun défaut bloquant trouvé.
+
+Traces locales : `output/axis-a-astra11-jest.log`, `output/axis-a-astra11-verify.log`, `output/axis-a-astra11-eslint.log`, `output/axis-a-astra11-block-e1891fce.log` et `output/axis-a-astra11-block-41b059c1.log`. L'avertissement expérimental Node `localStorage` est sans échec de test. Aucun processus tiers n'a été arrêté ; aucun essai matériel ni navigateur n'a été lancé dans cette passe. T4/T8 et le rendu tactile restent non validés.
+
+## Vérifications de l'avis 10 (historique)
 
 Les quatre points serveur ont chacun leur reproduction rouge avant changement de production. Les attentes des tests historiques ne sont pas modifiées.
 

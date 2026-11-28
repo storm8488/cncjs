@@ -394,7 +394,7 @@ export const createPlateProbe = (deps) => {
         // Lot C1: a sign of a running spindle since the start, or no whole FS: for 2.5 s.
         stop(c, r, 'ETOUCH_PLATE_SPINDLE');
       } else if (!probing.error && axisASequence && axisASequence.changed(c, r, probing.axisARef)) {
-        // A received board refusal is handled by quiet(), with its historical reason and cleanup.
+        // A board refusal keeps its reason in quiet(), awaitProof() and before the next write.
         stop(c, r, 'ETOUCH_PLATE_POSITION');
       }
     };
@@ -418,6 +418,10 @@ export const createPlateProbe = (deps) => {
         // The port closed meanwhile (CNCjs destroyed the controller): nothing is read or written.
         if (!connected(c)) {
           reject(conflict('Connexion machine perdue pendant le palpage.'));
+          return;
+        }
+        if (probing.error) {
+          reject(conflict('Grbl a refusé une ligne du palpage (error:' + probing.error + ').'));
           return;
         }
         probing.verdict();
@@ -452,6 +456,10 @@ export const createPlateProbe = (deps) => {
     // that ok, and the machine still at `from`. Otherwise the probe stops; nothing is computed again.
     const send = (line, limitMs, from = null) => new Promise((resolve, reject) => {
       const write = () => {
+        if (probing.error) {
+          reject(conflict('Grbl a refusé une ligne du palpage (error:' + probing.error + ').'));
+          return;
+        }
         if (last && proof.moved(from, proof.place(r))) {
           stop(c, r, 'ETOUCH_PLATE_POSITION');
           reject(refusal('ETOUCH_PLATE_POSITION'));

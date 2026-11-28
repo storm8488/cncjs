@@ -741,6 +741,9 @@ export const createBlockProbe = (deps) => {
       if (probing.abort) {
         throw failure(probing.abort, probing.abortParams || {});
       }
+      if (probing.error) {
+        throw failure('ETOUCH_PROBE_ERROR', { error: probing.error });
+      }
     };
 
     // Why a line did not end well.
@@ -765,7 +768,7 @@ export const createBlockProbe = (deps) => {
     const waitFor = (test, ms) => new Promise((resolve, reject) => {
       const until = clock() + ms;
       const check = () => {
-        if (probing.abort || session.forgotten) {
+        if (probing.abort || probing.error || session.forgotten) {
           reject(classify(null));
           return;
         }
@@ -839,6 +842,8 @@ export const createBlockProbe = (deps) => {
       if (session.forgotten || !connected(c)) {
         throw failure('ETOUCH_PROBE_LOST');
       }
+      // A board error may have arrived between two lines, after the previous tracker ended.
+      ensure();
       const tracker = answers(c, r);
       const sentAt = clock();
       const prb = [];

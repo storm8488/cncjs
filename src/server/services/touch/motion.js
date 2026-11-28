@@ -972,6 +972,7 @@ export const createMotion = (deps) => {
       return;
     }
     s.frame = null;
+    session.errors.done();
     const cnc = session.kind === 'cnc';
     let message = STOP_REASONS[why] || why || result;
     if (session.code) {
@@ -1031,7 +1032,7 @@ export const createMotion = (deps) => {
       return 'spindleProof';
     }
     // Keep the received refusal and its settling path ahead of the A fallback.
-    if (!(session.pending && session.pending.t.error) && deps.axisASequence && deps.axisASequence.changed(c, r, session.axisARef)) {
+    if (!session.errors.error && !(session.pending && session.pending.t.error) && deps.axisASequence && deps.axisASequence.changed(c, r, session.axisARef)) {
       return 'axisA';
     }
     return '';
@@ -1260,6 +1261,8 @@ export const createMotion = (deps) => {
       since: Date.now(),
       // A banner after this ends the sequence without a byte more (both kinds, P3).
       startups: r.startups,
+      // A line's tracker ends at settle(); keep board errors through the interline proof waits.
+      errors: answers(c, r),
       // Lot C1: when the line sent last was seen over (null while it runs), the wait of each line
       // after the first, and what the spindle watch compares with (a laser: from the proof of its M5).
       settledAt: null,
@@ -1293,7 +1296,26 @@ export const createMotion = (deps) => {
         params: null
       });
     }
+    const refuseBoardError = () => {
+      const error = session.errors.error || (session.pending && session.pending.t.error);
+      if (!error) {
+        return false;
+      }
+      if (cnc) {
+        // error:15 questions the zero used by the board's soft limits, between lines too.
+        if (error === 15) {
+          r.offset.invalidate('frame');
+        }
+        abortFrame(c, r, session, 'refused', 'error:' + error, 'ETOUCH_FRAME_REFUSED', { n: error });
+      } else {
+        endFrame(c, r, session, 'refused', 'error:' + error);
+      }
+      return true;
+    };
     const sendNext = () => {
+      if (refuseBoardError()) {
+        return;
+      }
       const i = session.index;
       if (session.settledAt !== null) {
         session.waits.push(Math.round(clock() - session.settledAt));
@@ -1333,15 +1355,10 @@ export const createMotion = (deps) => {
         abortFrame(c, r, session, 'cancelled', 'state', 'ETOUCH_FRAME_STATE', { state: 'foreign' });
         return;
       }
+      if (refuseBoardError()) {
+        return;
+      }
       if (session.verified < session.index) {
-        if (p.t.error) {
-          // error:15 is a target refused by the board's soft limits: the zero it applies is doubtful.
-          if (p.t.error === 15) {
-            r.offset.invalidate('frame');
-          }
-          abortFrame(c, r, session, 'refused', 'error:' + p.t.error, 'ETOUCH_FRAME_REFUSED', { n: p.t.error });
-          return;
-        }
         if (clock() - p.sentAt > p.limitMs) {
           abortFrame(c, r, session, 'cancelled', 'timeout', 'ETOUCH_FRAME_TIMEOUT', {});
           return;
@@ -1460,10 +1477,10 @@ export const createMotion = (deps) => {
         return;
       }
       const p = session.pending;
-      const error = p && p.t.error;
+      const error = session.errors.error || (p && p.t.error);
       if (settle(c, r)) {
         if (error) {
-          endFrame(c, r, session, 'refused', 'error:' + error);
+          refuseBoardError();
           return;
         }
         if (session.index >= session.lines.length) {
