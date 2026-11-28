@@ -182,12 +182,19 @@ export const createLoader = (deps) => {
 
   // Travel pre-check of any library file against this controller (F2); the
   // loaded job's check is in every snapshot as `programCheck`.
+  // The screen asks again after every reconnection, and the analysis of a large file blocks the
+  // server (9 MB: 5 s on the tablet, longer than the stream's 3 s silence limit): the last one is
+  // kept for the same file content and the same duration profile.
+  let lastCheck = null;
   const checkFile = async (c, body) => {
     validName(body.file);
     const { text, fingerprint } = await readProgram(body.file);
     const r = record(c);
     // N1: with the display-only duration profile, so the spindle spin-up time is known before loading.
-    const analysis = analyzeProgram(text, deps.timingContext && deps.timingContext(c));
+    const context = deps.timingContext ? deps.timingContext(c) : undefined;
+    const key = JSON.stringify([body.file, fingerprint, context === undefined ? null : context]);
+    const analysis = lastCheck && lastCheck.key === key ? lastCheck.analysis : analyzeProgram(text, context);
+    lastCheck = { key, analysis };
     return { file: body.file, fingerprint, programCheck: checkProgram(analysis, machineForCheck(c, r)) };
   };
 

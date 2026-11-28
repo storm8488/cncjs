@@ -59,7 +59,7 @@ function page(options = {}) {
   const winListeners = {};
   if (options.worker) window.Worker = class {
     constructor(url) {
-      assert.match(url, /^http:\/\/tablet\/touch\/preview-3d-worker\.js\?v=v2v$/);
+      assert.match(url, /^http:\/\/tablet\/touch\/preview-3d-worker\.js\?v=v2w$/);
       log.workers.push(this);
       const outer = this, context = {
         setTimeout, Date, Math, Promise, Error, Float64Array, Uint8Array, Int16Array,

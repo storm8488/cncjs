@@ -200,3 +200,122 @@ export const createProof = ({ clock, conflict }) => {
     init, status, modal, posOf, posYoung, restedSince, positionRefusal, place, moved, spindleRefusal, spindleWatch, spindleHeld
   };
 };
+
+// Axis A, lot L1 (design/axe-a/AXE-A-CONCEPTION.md): the fourth number of a status report, read
+// from the raw line like X, Y and Z above, and kept apart. Nothing above reads what follows, and
+// nothing below changes a proof or a guard: lot L1 only shows the value.
+export const axisAEnabled = (config) => {
+  try {
+    return !!config && config.get('touch.axisA.enabled') === true;
+  } catch (_) {
+    return false;
+  }
+};
+
+const fourthOf = (fields, pattern, group) => {
+  const hit = fields.map((f) => pattern.exec(f)).find(Boolean);
+  const list = hit ? hit[group].split(',') : [];
+  return list.length >= 4 ? Number(list[3]) : null;
+};
+
+// `a`: the fourth number of the whole position field, null without one. `wco`: the fourth number
+// of the whole WCO: field; null when the field is there without a fourth number or is broken;
+// undefined when this report carries no WCO: at all.
+export const readAxisA = (raw) => {
+  const rep = readStatus(raw);
+  const out = { state: rep.state, frame: rep.frame, a: null, wco: undefined };
+  const m = typeof raw === 'string' ? /^<(.+)>$/.exec(raw.trim()) : null;
+  const fields = m ? m[1].split('|').slice(1) : [];
+  if (rep.xyz) {
+    out.a = fourthOf(fields, POSITION, 2);
+  }
+  if (rep.wco) {
+    out.wco = fourthOf(fields, OFFSET, 1);
+  } else if (rep.wcoBroken) {
+    out.wco = null;
+  }
+  return out;
+};
+
+// deps: clock() monotonic ms. The state lives in `r.axisA`; the caller drops it (null) when the
+// board restarts. Everything kept was read under one unit and without a gap:
+//   units  what $13 said when the report was read ('mm' for $13=0 read, else 'in' or null). A
+//          report read under another unit than the one before starts from nothing: a position,
+//          an offset or a rest counted under inches or under an unread $13 is never reused.
+//          Nothing is kept at all while the unit is not 'mm'.
+//   seen   the last report given to the tracker. A report it did not see in between (the
+//          setting removed then put back in .cncrc) starts from nothing too.
+//   held   a reset was asked for and its banner has not come: reports show nothing until then.
+// So after $13=0 is read, the machine value needs a new report with A, and the work value a
+// new WCO: in that report or after it, never one received before the first A of the session.
+export const createAxisA = ({ clock }) => {
+  const blank = (units) => ({ units, seen: null, pos: null, still: 0, wco: null });
+
+  // Called for every status report, once r.reports counts it, only while the axis is configured.
+  const status = (r, payload, { units = null, held = false } = {}) => {
+    let s = r.axisA;
+    if (!s || s.units !== units || s.seen !== r.reports - 1) {
+      s = blank(units);
+      r.axisA = s;
+    }
+    s.seen = r.reports;
+    if (units !== 'mm' || held) {
+      r.axisALoss = (r.axisALoss || 0) + 1;
+      s.pos = null;
+      s.still = 0;
+      s.wco = null;
+      return;
+    }
+    const rep = readAxisA(payload && payload.raw);
+    if (rep.wco !== undefined) {
+      s.wco = rep.a === null && !s.pos ? null : rep.wco;
+    }
+    if (rep.a === null) {
+      r.axisALoss = (r.axisALoss || 0) + 1;
+      // A report without A proves nothing about A: 4 → 3 → 4 values is one report at rest, not two.
+      s.pos = null;
+      s.still = 0;
+      return;
+    }
+    const sign = rep.frame === 'm' ? -1 : 1;
+    const other = s.wco === null ? null : Math.round((rep.a + sign * s.wco) * 1e6) / 1e6;
+    const pos = { report: r.reports, at: clock(), frame: rep.frame, m: rep.frame === 'm' ? rep.a : other, w: rep.frame === 'w' ? rep.a : other };
+    // A transient rotation must not disappear between two supervisor ticks. Keep this mark
+    // outside the tracker, including when a later report comes back to the starting angle.
+    if (s.pos && (s.pos.m !== pos.m || s.pos.w !== pos.w || s.pos.frame !== pos.frame)) {
+      r.axisATurns = (r.axisATurns || 0) + 1;
+    }
+    // At rest: the previous report carried A too, in the same frame, and says the same value.
+    // The reports say nothing of a held chuck: `rested` is no proof that the axis is held.
+    const follows = !!s.pos && s.pos.report === r.reports - 1 && s.pos.frame === pos.frame && Math.abs(s.pos[pos.frame] - rep.a) <= REST_TOLERANCE_MM;
+    if (rep.state !== 'Idle') {
+      s.still = 0;
+    } else {
+      s.still = follows ? s.still + 1 : 1;
+    }
+    s.pos = pos;
+  };
+
+  // A reset or a configuration transition: nothing known of A is kept.
+  const drop = (r) => {
+    r.axisALoss = (r.axisALoss || 0) + 1;
+    r.angularReferenceA = false;
+    r.axisA = null;
+  };
+
+  // What the page is told. 'available': the last report carried A itself, is recent, was read
+  // under $13=0, $13 still reads 0 now and no reset is awaiting its banner. The scale is never
+  // qualified here: lot L1 qualifies nothing.
+  const view = (r, { reportUnits, held = false } = {}) => {
+    const s = r.axisA;
+    const at = s && s.pos ? s.pos.at : NaN;
+    const fresh = !!s && !!s.pos && s.seen === r.reports && s.pos.report === r.reports &&
+      Number.isFinite(at) && clock() >= at && clock() - at <= PROOF_MAX_AGE_MS;
+    if (held || !fresh || s.units !== 'mm' || reportUnits !== 'mm') {
+      return { state: 'unknown', scale: 'unqualified' };
+    }
+    return { state: 'available', mpos: s.pos.m, wpos: s.pos.w, wco: s.wco, rested: s.still >= 2, scale: 'unqualified' };
+  };
+
+  return { status, drop, view };
+};

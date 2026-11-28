@@ -697,6 +697,16 @@ body.is-locked .ks-exit{pointer-events:none;opacity:.4}
 .ks-ui.t-compact .t-coords-card{display:flex;align-items:center;gap:var(--sp-3);padding:2px var(--sp-3)!important}
 .ks-ui.t-compact .t-coords-card>h2{margin:0;flex:none;width:92px;line-height:1.15}
 .t-frame{color:var(--info-text);text-transform:none;letter-spacing:0}
+/* Axis A, lot L1: one more row under X, Y, Z in the work position card (display only). The card
+   and its strip grow by that row; nothing here applies without the row (class set by app.js). */
+.t-axis-a{margin:0;flex:0 0 100%;display:flex;flex-wrap:wrap;align-items:baseline;column-gap:var(--sp-4);font-size:var(--fs-16,16px);line-height:1.25;color:var(--fg);white-space:nowrap;font-variant-numeric:tabular-nums}
+.t-axis-a[hidden]{display:none}
+.t-axis-a-machine{color:var(--mute)}
+.t-axis-a-note{color:var(--warn-text);font-size:inherit}
+.t-axis-a-note:empty{display:none}
+body.ks-ui #screen-home .home-coords.home-coords--a{height:auto;min-height:48px;flex:0 0 auto}
+body.ks-ui #screen-home .home-coords.home-coords--a #home-work-card{flex-wrap:wrap;height:auto;row-gap:2px;overflow:visible}
+body.ks-ui #screen-home .home-coords.home-coords--a #home-work-card .t-coords{flex:1 1 0;min-width:0}
 /* Work coordinates: one axis per row at 24 px (a -600.000 value must not run into its unit);
  * machine coordinates: one 16 px row, tabular, never wider than the card. */
 .ks-ui.t-compact .t-coords-card .t-coords{flex:1;grid-template-columns:auto minmax(0,1fr) auto;column-gap:var(--sp-2);row-gap:0}

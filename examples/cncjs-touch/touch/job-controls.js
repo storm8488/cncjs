@@ -535,7 +535,7 @@
     }
     if(flowLost()&&['pause','stop','spindleStop','check','settings','resumePlan'].indexOf(action)<0&&!(action==='motion'&&extra&&extra.operation==='jog-stop'))return Promise.reject(streamError());
     if(!current || sinceSeen()>=3000)return Promise.reject(new Error(uiLocale.t('État indisponible.')));
-    if(!simulation&&(['prepare','start','resume','macro','override','unlock','home','spindle','readSettings','set-origin','machine','blockProbe'].indexOf(action)>=0||(action==='motion'&&!(extra&&extra.operation==='jog-stop')))&&(!current.generation||!transportId||!stream||!stream.alive()))return Promise.reject(new Error(uiLocale.t('Suivi continu interrompu. Nouvelle confirmation requise.')));
+    if(!simulation&&(['prepare','start','resume','macro','override','unlock','home','spindle','readSettings','set-origin','set-origin-a','machine','blockProbe'].indexOf(action)>=0||(action==='motion'&&!(extra&&extra.operation==='jog-stop')))&&(!current.generation||!transportId||!stream||!stream.alive()))return Promise.reject(new Error(uiLocale.t('Suivi continu interrompu. Nouvelle confirmation requise.')));
     var body={action:action,port:current.port};
     if(current.generation)body.generation=current.generation;
     if(transportId)body.transportId=transportId;
@@ -830,6 +830,10 @@
       return api('POST',body).then(answered);
     },
     // Work origin (F1): {axes} asks the server for a ticket (prepare set-origin), {nonce} confirms it.
+    originA:function(extra){
+      if(simulation)return Promise.reject(new Error(uiLocale.t('Simulation : aucun déplacement réel.')));
+      return (extra&&extra.nonce?run('set-origin-a',{nonce:extra.nonce}):run('prepare',{operation:'set-origin-a'})).then(answered);
+    },
     origin:function(extra){
       if(simulation)return Promise.reject(new Error(uiLocale.t('Simulation : aucun déplacement réel.')));
       return (extra&&extra.nonce?run('set-origin',{nonce:extra.nonce}):run('prepare',Object.assign({operation:'set-origin',axes:extra&&extra.axes},extra&&extra.at==='machine'?{at:'machine'}:{}))).then(answered);

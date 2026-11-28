@@ -368,6 +368,18 @@ body.ks-ui:not([data-simulation=true]) #screen-machine.active,body.ks-ui:not([da
 @media(max-width:1099px),(max-height:649px){.ks-ui #machine-layout[data-incident=true]{grid-template-columns:minmax(0,1fr)}.ks-ui #machine-layout{height:auto}.ks-ui #machine-ready{overflow:visible}.ks-ui #machine-list li{flex-wrap:wrap}.ks-ui #machine-details-content{grid-template-columns:minmax(0,1fr)}}
 
 /* L3a: one Zero piece layout in Eco and Performance. Cards never hide the jog cross. */
+/* Rotary A only: its two step buttons occupy the existing gap between Z+ and Z−.
+ * The two secondary zero actions share a row, leaving room for A without new scrolling. */
+body.ks-real.ks-ui #screen-jog.ks-axis-a-enabled .ks-motion-coordinates{display:grid!important;grid-template-columns:repeat(2,minmax(0,1fr));align-content:start;gap:8px!important}
+body.ks-real.ks-ui #screen-jog.ks-axis-a-enabled .ks-motion-coordinates>*{grid-column:1/-1}
+body.ks-real.ks-ui #screen-jog.ks-axis-a-enabled #zero-more-open,body.ks-real.ks-ui #screen-jog.ks-axis-a-enabled #zero-machine-open{grid-column:auto;min-width:0;min-height:64px;font-size:var(--fs-16);padding:8px}
+body.ks-real.ks-ui #screen-jog .ks-axis-a-host{position:relative}
+body.ks-real.ks-ui #screen-jog .ks-axis-a-pad{position:absolute;left:0;right:0;top:102px;display:grid;grid-template-rows:48px 48px;gap:12px}
+body.ks-real.ks-ui #screen-jog .jog-a{min-width:96px;min-height:48px;padding:0 8px;touch-action:manipulation;font:700 var(--fs-24)/1 var(--font);color:var(--fg);background:var(--surface-2);border:1px solid var(--faint);border-radius:var(--r-m)}
+body.ks-real.ks-ui #screen-jog .jog-a:disabled{opacity:1;color:var(--disabled-fg);background:repeating-linear-gradient(135deg,var(--disabled-bg) 0 6px,var(--disabled-stripe) 6px 14px);border-color:var(--line)}
+body.ks-real.ks-ui #screen-jog .ks-axis-a-options{display:flex;align-items:center;justify-content:space-between;gap:12px;font-size:var(--fs-16)}
+body.ks-real.ks-ui #screen-jog #jog-a-step{min-height:48px;min-width:120px;font-size:var(--fs-18);color:var(--fg);background:var(--surface-2);border:1px solid var(--faint);border-radius:var(--r-m)}
+@media(max-width:649px){body.ks-real.ks-ui #screen-jog .ks-axis-a-pad{position:static;grid-column:1/-1;grid-template-columns:1fr 1fr;grid-template-rows:48px}}
 body.ks-real.ks-ui #screen-jog.screen.active,body.ks-real.ks-ui #screen-jog.screen.kept{display:grid;grid-template-columns:minmax(0,380fr) minmax(444px,456fr) minmax(0,386fr)!important;grid-template-rows:minmax(0,1fr)!important;grid-template-areas:"coords arrows tools"!important;gap:12px!important}
 body.ks-real.ks-ui #screen-jog .ks-step-body>.card{padding:12px!important;height:auto;align-self:start;min-width:0;display:flex;flex-direction:column;gap:12px}
 body.ks-real.ks-ui #screen-jog .ks-motion-coordinates{grid-area:coords}

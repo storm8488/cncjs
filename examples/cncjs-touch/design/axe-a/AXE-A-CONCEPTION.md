@@ -122,6 +122,13 @@ Donc : **aucun avertissement spécifique aux mots A** ; les gardes ordinaires (h
 
 ### 2.1 Lecture seule (machine au repos, aucun mouvement)
 
+> **Faite le 27 novembre 2026**, moteur A branché : `LECTURE-CARTE-2026-11-27.md`. Ce qu'elle décide :
+> - quatre valeurs en `MPos`, `WCO` et `$#`, `$13=0`, même binaire : **L1 est réalisable** (réalisé, `L1-RAPPORT.md`) ;
+> - `$103=800` : **échelle non qualifiée** (kit 6:1, 0,3° par pas entier ; attendu 26,667 en 1/8 de pas, 53,333 en 1/16) : T0 à T3 restent entiers, L1 affiche « échelle non vérifiée » ;
+> - `$20=1` (il valait 0 le 13 novembre) et `$133=400` : **borne logicielle possible sur A**, à éprouver dans les deux sens (T7) ;
+> - `$1=25` : **mandrin probablement libre au repos**, à constater (T5) et à traiter avant toute coupe ;
+> - `$+` n'a pas été lu : on ne sait toujours pas si `$H` entraîne A (T6).
+
 Réponses à ranger en texte brut dans `design/axe-a/`.
 
 | Commande | Ce qu'on lit | Ce que la réponse décide |

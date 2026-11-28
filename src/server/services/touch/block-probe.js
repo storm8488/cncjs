@@ -398,6 +398,9 @@ export const createBlockProbe = (deps) => {
     config, clock, conflict, controllers, record, later, changed, log, controllerInfo, allSettings, modalWcs,
     probeInput, control, transports, transportActors, zeroZReady, answers, quiet, haltPlan, halt, homingActive, requireCapability, offsetReady, proof
   } = deps;
+  // Axis A, lot L1 (display only): told just before a reset is written. Optional.
+  const resetAsked = deps.resetAsked || (() => {});
+  const axisASequence = deps.axisASequence;
 
   // The cycle in progress on a record (also while it is stopping).
   const sessions = new WeakMap();
@@ -477,6 +480,9 @@ export const createBlockProbe = (deps) => {
     // Lot C1, last: the spindle proven stopped and a proven rest, read from the reports themselves.
     throwIf(proof.spindleRefusal(r));
     throwIf(proof.positionRefusal(r));
+    if (axisASequence) {
+      axisASequence.ready(c, r);
+    }
   };
 
   const limitsFor = (travel) => {
@@ -560,6 +566,7 @@ export const createBlockProbe = (deps) => {
     const probing = { kind: 'block', contact: null, error: null, cancelled: false, abort: null, abortParams: null };
     Object.assign(probing, { outstanding: false, alarm: null, startups: r.startups, actor: device, written: 'no' });
     const session = {
+      axisARef: axisASequence ? axisASequence.capture(c, r) : null,
       probing,
       deviceKey: keyOf(device),
       deadline: clock() + plan.timeoutMs,
@@ -648,6 +655,7 @@ export const createBlockProbe = (deps) => {
       if (session.done || session.halted || session.forgotten || !connected(c) || r.startups !== probing.startups) {
         return;
       }
+      resetAsked(c);
       c.command('reset');
       session.halted = true;
       session.haltStartups = r.startups;
@@ -698,6 +706,9 @@ export const createBlockProbe = (deps) => {
       } else if (proof.spindleWatch(r, session.ref)) {
         // Lot C1: a sign of a running spindle since the start, or no whole FS: for 2.5 s.
         abort('ETOUCH_PROBE_SPINDLE');
+      } else if (!probing.error && axisASequence && axisASequence.changed(c, r, session.axisARef)) {
+        // Leave a received board refusal to quiet()/classify(), including its historical stop effects.
+        abort('ETOUCH_PROBE_POSITION', { axis: 'A' });
       }
     };
     session.streamOpen = streamOpen;
@@ -730,6 +741,9 @@ export const createBlockProbe = (deps) => {
       if (probing.abort) {
         throw failure(probing.abort, probing.abortParams || {});
       }
+      if (probing.error) {
+        throw failure('ETOUCH_PROBE_ERROR', { error: probing.error });
+      }
     };
 
     // Why a line did not end well.
@@ -754,7 +768,7 @@ export const createBlockProbe = (deps) => {
     const waitFor = (test, ms) => new Promise((resolve, reject) => {
       const until = clock() + ms;
       const check = () => {
-        if (probing.abort || session.forgotten) {
+        if (probing.abort || probing.error || session.forgotten) {
           reject(classify(null));
           return;
         }
@@ -828,6 +842,8 @@ export const createBlockProbe = (deps) => {
       if (session.forgotten || !connected(c)) {
         throw failure('ETOUCH_PROBE_LOST');
       }
+      // A board error may have arrived between two lines, after the previous tracker ended.
+      ensure();
       const tracker = answers(c, r);
       const sentAt = clock();
       const prb = [];

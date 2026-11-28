@@ -322,3 +322,84 @@ M2
 **Ce que cet essai ne montre pas** : rien sur l'axe A lui-même (aucun mouvement, aucune lecture de la carte). Voir `../axe-a/AXE-A-CONCEPTION.md` § 2 pour la suite.
 
 **Relevé à rendre** : une photo de l'écran 4 · Contrôle en L0-2 et de la fenêtre en L0-4, tout texte coupé ou incompris.
+
+## L1 axe A — Voir la position A (sans mouvement, ajouté le 27 novembre 2026)
+
+Rien de cette fonction ne commande la machine : elle affiche la quatrième valeur des rapports de la carte. L'observation reste passive, réglage absent ou posé : aucune commande ni requête supplémentaire pour obtenir A ou `$13`. **Aucun mouvement dans cet essai.** Détail : `../axe-a/L1-RAPPORT.md`.
+
+**Le réglage.** C'est le coordinateur qui le pose, sur accord de l'opérateur, dans le fichier `.cncrc` du serveur de la tablette, à côté de `motion` :
+
+```json
+"touch": {
+  "motion": { "enabled": true },
+  "axisA": { "enabled": true }
+}
+```
+
+Le réglage est relu **à chaud, sans redémarrer le serveur**, dans les deux sens : poser `axisA.enabled: true` active le suivi ; retirer `axisA` le désactive. Après une interruption du suivi, de nouveaux rapports sont nécessaires : les anciennes valeurs ne servent pas à retrouver la position pièce.
+
+À l'installation des fichiers du lot, faire un **rechargement forcé du kiosque** : la version de cache de la page (`v2v`) est inchangée. Ce rechargement installe le nouveau code de la page ; il n'est pas nécessaire à chaque changement du réglage.
+
+| # | Geste | Attendu |
+|---|---|---|
+| L1-1 | **Avant** de poser le réglage : installer le lot, recharger de force, 5 · Usinage. | Écran comme avant : aucune ligne A. Vérifier les affichages et commandes habituels sans les actionner ; aucun mouvement dans cet essai. |
+| L1-2 | Poser le réglage **sans redémarrer le serveur ni recharger la page**. Machine allumée, moteur A branché, au repos. 5 · Usinage. | Dans la carte « Travail », sous X, Y, Z : « A … ° · Machine A … ° · échelle non vérifiée », après de nouveaux rapports valides. Les nombres ne sont pas forcément zéro. L'aide de la ligne précise « Position rapportée par la carte ; orientation réelle du mandrin non vérifiée. » X, Y, Z sont à leur place. |
+| L1-3 | Regarder la ligne pendant dix secondes. | Les valeurs restent affichées (pas de « A — » qui clignote). Si « A — » apparaît par moments : le noter, avec l'état de la machine. |
+| L1-4 | Éteindre la carte (ou débrancher l'USB), attendre cinq secondes. | « A — » (et les valeurs X, Y, Z habituelles d'une machine absente). |
+| L1-5 | Rallumer, reconnecter, **sans** prise d'origine. | La bannière invalide l'ancienne unité : attendre une **nouvelle lecture confirmant `$13=0`**, puis un nouveau rapport A et un nouveau WCO.A. Avant cela : « A — » ; la valeur pièce peut rester inconnue après le retour de la valeur machine. |
+| L1-6 | Réglages : anglais, puis espagnol. | « scale not checked », « escala sin comprobar » ; l'aide de la ligne est traduite et précise l'origine carte et l'orientation réelle non vérifiée. Rien ne déborde. Revenir au français. |
+| L1-7 | 3 · Zéro pièce, 4 · Contrôle. | Aucun bouton A, aucune flèche A : ces écrans sont inchangés. |
+| L1-8 | Retirer `axisA` du réglage, attendre quelques rapports, puis le remettre, **sans redémarrer le serveur ni recharger la page**. | La ligne disparaît, puis revient. Le suivi repart sans ancien décalage ni ancien repos ; la valeur pièce attend un nouveau WCO.A. |
+
+**Calcul hors navigateur — v2, 1366 × 911, texte normal.** La hauteur de la colonne est `911 − 72 − 16 − 32 − 52 − 76 = 663 px` : bandeau, réserve de `viewport-fit.js`, marge de l'écran, en-tête et pied de séance. Le budget conservateur de la carte « Travail » est `48 + (16 × 1,4 + 2) = 72,4 px` avec la ligne A, soit environ 24 px supplémentaires. L'aide est dans l'attribut natif `title` et ne crée pas de ligne supplémentaire.
+
+Le socle de la colonne en travail et en pause est `112 + 72,4 + 240 + 100 + 3 × 12 = 560,4 px` (avancement, position, trois rangées de corrections avec leur padding, minimum du message et intervalles). En alarme, deux raisons d'une ligne dans les corrections portent ce budget à `629,2 px`. Les messages de pause, de palpage ou d'alarme peuvent être plus longs : ce calcul ne borne pas leur texte. Le CSS prévoit leur défilement dans la colonne ; leur accessibilité effective reste à vérifier.
+
+La cascade est vérifiée par `test-axis-a-l1.cjs` sur le DOM de la page pour `Run`, `Hold` et `Alarm` : `responsive.css`, règle `body.ks-ui #screen-home .job-metrics`, gagne sur l'ancien `overflow:hidden` de `performance-v2.css` grâce à l'identifiant `#screen-home` et impose **`overflow:auto`**. La carte avec A est `height:auto; overflow:visible` et son conteneur ne rétrécit pas. Conclusion du contrôle CSS : aucune règle de rognage identifiée dans cette configuration ; rendu et défilement restent à vérifier. **Reste à vérifier dans un navigateur** : rectangles effectivement rendus, retours des traductions, grands textes et défilement tactile. **L'accès à l'aide en `title` n'est pas vérifié au toucher sur le kiosque.** Les bancs DOM/CSS ne mesurent pas ces points.
+
+**Contexte de cette étape L1 du 27 novembre** : les mouvements étaient interdits avec `$103=800`, non qualifié. Le 28 novembre, l'opérateur a qualifié `$103=53.333` en 1/16 par un tour réel ; pour les nouveaux essais autorisés, suivre la section L2/L3 ci-dessous. Ne pas appliquer ces essais à une autre échelle.
+
+**Ce que cet essai ne montre pas** : que la valeur affichée est bien l'angle du mandrin, ni qu'elle est en degrés. Deux rapports immobiles ne prouvent pas le maintien mécanique du mandrin ; une rotation manuelle peut ne pas être vue par la carte.
+
+**Relevé à rendre** : une photo de 5 · Usinage en L1-2, ce qui s'est passé en L1-3 et L1-5, tout texte coupé.
+
+## Axe A — L2 zéro pièce et L3 pas seulement (28 novembre 2026)
+
+Compte rendu logiciel : `../axe-a/L2-L3-RAPPORT.md`. **Ces essais restent à réaliser par l'opérateur.** T1 à T3 ont qualifié `$103=53.333`, pilote en 1/16, un tour réel pour `A-360`. T4 (`$J=` A), T8 (zéro A) et T7 (bornes réelles) ne sont pas encore acquis.
+
+Avant tout mouvement : mandrin vide, clé retirée, mors serrés à vide, aucun câble ni pince dans le volume balayé, broche arrêtée, outil dégagé, Z en haut et XY loin du mandrin, arrêt d'urgence accessible. Le mandrin reste libre au repos (`$1=25`) : ces essais ne qualifient aucune coupe. Ne pas tourner le mandrin à la main pendant un essai ; la carte ne mesurerait pas forcément cette rotation.
+
+À l'installation seulement, l'opérateur pose `touch.axisA.enabled: true` et `touch.axisA.qualified103: 53.333` dans `.cncrc`. `touch.axisA.holds` reste absent. Touch ne modifie aucun `$103`, `$113`, `$133`, `$1` ou `$20`. Après relecture, noter `$13=0`, `$103=53.333`, `$113=2000`, `$133=36000`, `$20=1`, ainsi que MPos/WPos/WCO A et le repère actif. Si un réglage diffère, suspendre l'essai.
+
+### A-0 — témoin sans activation et démarrage serveur
+
+1. Avant de poser le réglage A, refaire les gestes XYZ habituels à vide : petit pas, zéro XYZ, palpage connu et cadrage. Les nouvelles commandes A doivent être absentes ; « Zéro XYZ ici » doit rester XYZ.
+2. Activer A à l'installation, puis redémarrer le serveur selon la procédure habituelle. Sans toucher « Relire », attendre les rapports : A doit apparaître sur 5 · Usinage et sous Z sur 3 · Zéro pièce. Si A reste « — », noter les réglages et rapports reçus ; ne pas déplacer.
+3. Vérifier « Zéro A ici », A−/A+, choix 0,1 / 1 / 5 / 15 / 45 / 90° et phrase de volume balayé. Faire FR, EN, ES en 1366×911, perf-v2 : aucune commande masquée, aucun défilement supplémentaire. Relever toute coupure ou difficulté tactile.
+
+### T4 — premier `$J=` A, puis pas depuis la tablette
+
+1. Sur le PC, relever `Idle`, MPos A, `$G` et `$#`. MPos A et la cible doivent appartenir à `[-36000, 0]`. À MPos A=0, le premier mouvement doit être négatif.
+2. L'opérateur envoie **une seule ligne** `$J=G91 G21 A-0.1 F60`. Attendre sa réponse et le retour Idle. Noter `ok` ou le code d'erreur, MPos A avant/après et le sens réel. Si refus ou déplacement inattendu : arrêter ici. Aucun essai de continu.
+3. Si le résultat est conforme, ouvrir 3 · Zéro pièce, choisir **0,1°**, puis A− une fois. La ligne attendue utilise la vitesse serveur, normalement `$J=G91 G21 A-0.1 F720`. Attendre le repos avant chaque geste. Vérifier une baisse de 0,100 de MPos et WPos A, XYZ inchangés.
+4. Faire A+ 0,1° une seule fois, seulement si la cible reste au plus 0 machine. Revenir à l'angle précédent. À la borne haute A=0, A+ doit être désactivé/refusé ; aucun ordre positif ne doit partir.
+5. Choisir 1°, faire A− puis A+ dans les mêmes conditions. Les pas plus grands ne se testent qu'après ces résultats et inspection du volume balayé ; plusieurs pressions additionnent les angles.
+6. Sélectionner le mode continu du pavé XYZ : les boutons A doivent toujours donner **un pas**. Un appui prolongé sur A ne doit pas démarrer un continu.
+7. Pendant un pas à vide assez long pour être observé, essayer Arrêter une fois ; noter l'arrêt et les positions. Ne pas provoquer une alarme ni débrancher l'USB pour ce lot de pas. La perte de A et le chemin `0x85` sont testés logiciellement ; leur efficacité physique n'est pas déduite de ce test.
+
+### T8 — « Zéro A ici » dans G54
+
+1. Revenir Idle, broche arrêtée. Sélectionner G54 selon la procédure habituelle, puis relever les quatre coordonnées de G54 et G92 dans `$#`, les quatre WCO, MPos et WPos. **G92 A doit être présent et nul** ; s'il ne l'est pas, ne pas le modifier par G92 et arrêter l'essai.
+2. Placer A à un angle machine négatif connu par un petit pas T4 validé, afin que le test de zéro soit observable. Relever l'angle mécanique au trait ; ne pas desserrer ni tourner manuellement le mandrin.
+3. Sur 3 · Zéro pièce, toucher « Zéro A ici », lire G54 dans la confirmation, puis confirmer. La seule écriture d'origine attendue est `G10 L20 P1 A0`, entourée des lectures `$#`. **Aucun mouvement ne doit avoir lieu.**
+4. Attendre « Zéro A réglé ». Vérifier WPos A=0 à 0,01° près, MPos A inchangée, WCO A=MPos A, G54 A relu=MPos A et X/Y/Z inchangés dans les positions et décalages. Conserver les lignes brutes, pas seulement une photo du zéro.
+5. Si « Zéro A non confirmé… » apparaît, ne pas cliquer plusieurs fois et ne pas lancer de programme : le décalage peut avoir été écrit. Relever MPos, WPos, WCO, `$#` et `$G` pour diagnostic. Aucun retour en arrière automatique n'est attendu.
+6. Si l'essai est réussi, faire A− 1° puis A+ 1° après les retours Idle. Le zéro pièce doit être retrouvé ; MPos reste dans la course. « Zéro XYZ ici » ne doit pas modifier A.
+7. Au besoin, restaurer **par l'opérateur sur le PC** l'ancien G54 A relevé à l'étape 1 par `G10 L2 P1 A<ancienne valeur>`, A seul ; relire `$#` et WCO pour vérifier. Ne jamais effacer G92 pour restaurer cet essai.
+8. Redémarrer le serveur : les valeurs A doivent réapparaître sans « Relire », mais le repérage angulaire de session n'est plus acquis. Après extinction/rallumage de la carte, ne pas prendre MPos A=0 pour une référence physique ; refaire les lectures et le zéro selon ce protocole. Une alarme ou perte de liaison impose aussi de refaire le repérage.
+
+### Palpage et cadrage à angle constant
+
+Après T4 et T8, garder A à son angle et refaire un palpage plaque puis bloc habituel, et un cadrage à vide. Vérifier A avant/après : inchangé. Si le logiciel signale une perte ou un mouvement A, conserver le message et interrompre l'essai. **Ne pas provoquer une rotation manuelle ni injecter un mouvement A pendant un palpage réel** pour tester la garde : les cas rotation pendant une ligne, retour et perte 4→3→4 sont exercés sur le banc logiciel.
+
+**À rendre** : version Touch, réglages lus, photos FR/EN/ES de l'écran 3, réponses T4 et T8, quatre valeurs avant/après, différences XYZ éventuelles, comportement Arrêter et refus de borne. T7 reste distinct ; aucun parcours de 36000° pour le valider. Aucun programme A/L4 ni coupe avec ce mandrin non tenu.

@@ -733,6 +733,35 @@
   ]
 ]);
 })();
+
+/* Rotary A: short operator reasons; the full transaction message remains in details. */
+(function(){
+  'use strict';
+  var data=window.CNCTouchRefus;
+  var families=[
+    ['axe-a-configuration','Axe A indisponible : faites vérifier sa configuration.','A axis unavailable: have its configuration checked.','Eje A no disponible: haga comprobar su configuración.','details'],
+    ['axe-a-position','Position A inconnue : attendez un rapport récent complet.','A position unknown: wait for a recent complete report.','Posición A desconocida: espere un informe completo reciente.','details'],
+    ['axe-a-repos','Attendez deux rapports confirmant le repos de A.','Wait for two reports confirming A is at rest.','Espere dos informes que confirmen el reposo de A.','details'],
+    ['zero-a-temporaire','Zéro A refusé : faites vérifier le décalage temporaire de A.','A zero refused: have the temporary A offset checked.','Cero A rechazado: haga comprobar el desplazamiento temporal de A.','details'],
+    ['zero-a-decalage','Décalage A non confirmé : relisez le zéro pièce.','A offset unconfirmed: read the work zero again.','Desplazamiento A sin confirmar: vuelva a leer el cero pieza.','verifier-zero'],
+    ['zero-a-contexte','La position ou le repère a changé : confirmez à nouveau le zéro A.','The position or coordinate system changed: confirm A zero again.','La posición o el sistema de coordenadas ha cambiado: confirme de nuevo el cero A.','recommencer'],
+    ['zero-a-incertain','Zéro A non confirmé, peut-être écrit : vérifiez la position A avant de continuer.','A zero unconfirmed, possibly written: check the A position before continuing.','Cero A sin confirmar, quizá escrito: compruebe la posición A antes de continuar.','details'],
+    ['axe-a-echelle','Échelle A non vérifiée : faites vérifier son réglage.','A scale unverified: have its setting checked.','Escala A sin verificar: haga comprobar su ajuste.','details'],
+    ['axe-a-vitesse','Vitesse A inconnue ou trop élevée : faites vérifier son réglage.','A speed unknown or too high: have its setting checked.','Velocidad A desconocida o excesiva: haga comprobar su ajuste.','details'],
+    ['axe-a-course','Course A inconnue : faites vérifier ses limites.','A travel unknown: have its limits checked.','Recorrido A desconocido: haga comprobar sus límites.','details'],
+    ['axe-a-pas','Choisissez un pas A proposé et son sens.','Choose one of the A steps and its direction.','Elija uno de los pasos A propuestos y su sentido.','details'],
+    ['axe-a-depasse','Ce pas A sortirait de sa course : choisissez un autre pas ou sens.','This A step would exceed its travel: choose another step or direction.','Este paso A saldría del recorrido: elija otro paso o sentido.','details'],
+    ['axe-a-lent','Ce pas A durerait trop longtemps : choisissez un pas plus petit.','This A step would take too long: choose a smaller step.','Este paso A tardaría demasiado: elija un paso menor.','details'],
+    ['axe-a-continu','Le continu A viendra plus tard : utilisez les pas.','Continuous A motion will come later: use steps.','El movimiento continuo A llegará más adelante: use pasos.','details'],
+    ['axe-a-envoye','Pas A envoyé à la machine.','A step sent to the machine.','Paso A enviado a la máquina.','aucun']
+  ];
+  Array.prototype.push.apply(data.familles,families);
+  var codes={ETOUCH_ORIGIN_A_DISABLED:'axe-a-configuration',ETOUCH_ORIGIN_A_PARAMS:'axe-a-configuration',ETOUCH_ORIGIN_A_POSITION:'axe-a-position',ETOUCH_ORIGIN_A_REST:'axe-a-repos',ETOUCH_ORIGIN_A_G92:'zero-a-temporaire',ETOUCH_ORIGIN_A_OFFSET:'zero-a-decalage',ETOUCH_ORIGIN_A_WCS:'zero-a-contexte',ETOUCH_ORIGIN_A_MOVED:'zero-a-contexte',ETOUCH_ORIGIN_A_UNCONFIRMED:'zero-a-incertain',ETOUCH_AXIS_A_SEQUENCE:'axe-a-repos'};
+  Object.keys(codes).forEach(function(code){data.codes[code]=codes[code];});
+  var motionCodes={ETOUCH_AXIS_A_UNKNOWN:'axe-a-position',ETOUCH_AXIS_A_REST:'axe-a-repos',ETOUCH_AXIS_A_SCALE:'axe-a-echelle',ETOUCH_AXIS_A_FEED:'axe-a-vitesse',ETOUCH_AXIS_A_LIMITS:'axe-a-course',ETOUCH_AXIS_A_STEP:'axe-a-pas',ETOUCH_AXIS_A_OUTSIDE:'axe-a-depasse',ETOUCH_AXIS_A_SLOW:'axe-a-lent',ETOUCH_AXIS_A_CONTINUOUS:'axe-a-continu',ETOUCH_AXIS_A_SENT:'axe-a-envoye'};
+  Object.keys(motionCodes).forEach(function(code){data.codes[code]=motionCodes[code];});
+  window.CNCTouchMessages=(window.CNCTouchMessages||[]).concat(families.map(function(row){return row.slice(1,4);}));
+})();
 /* Lot F1 (CNC framing in the air): families and codes of its refusals and stops, appended here. */
 (function(){
   'use strict';

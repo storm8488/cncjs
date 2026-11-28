@@ -58,6 +58,11 @@ class GrblRunner extends events.EventEmitter {
       }
     };
 
+    // Only replies received since the latest startup, independent of the controller's
+    // delayed settings copy and of consumers that register after the port was opened.
+    // The historical settings object above remains unchanged for existing consumers.
+    settingsSinceStartup = {};
+
     parser = new GrblLineParser();
 
     parse(data) {
@@ -189,6 +194,7 @@ class GrblRunner extends events.EventEmitter {
       }
       if (type === GrblLineParserResultSettings) {
         const { name, value } = payload;
+        this.settingsSinceStartup[name] = value;
         const nextSettings = {
           ...this.settings,
           settings: {
@@ -203,6 +209,7 @@ class GrblRunner extends events.EventEmitter {
         return;
       }
       if (type === GrblLineParserResultStartup) {
+        this.settingsSinceStartup = {};
         const { version } = payload;
         const nextSettings = { // enforce change
           ...this.settings,

@@ -16,7 +16,7 @@
   var TITLES = { '2d': t('Aperçu 2D enregistré'), iso: t('Vue isométrique'), front: t('Vue de face (XZ)'), side: t('Vue de côté (YZ)'), top: t('Vue de dessus (XY)'), laser: t('Vue laser (XY, consigne S)') };
   var source = document.currentScript && document.currentScript.src;
   var base = source ? source.split(/[?#]/)[0].replace(/[^/]*$/, '') : '';
-  var workerURL = base + 'preview-3d-worker.js?v=v2v';
+  var workerURL = base + 'preview-3d-worker.js?v=v2w';
   var view = '2d', hosts = [], cache = [], queue = [], active = null, idle = null, nextId = 0;
   var worker = null, workerState = 'none', startup = null;
   // v2 owns a visible scene only. Keep the v1 RT/Eco/laser scheduling unchanged.

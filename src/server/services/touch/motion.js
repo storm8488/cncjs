@@ -32,6 +32,12 @@ import crypto from 'crypto';
 // service with Node's native ES module loader, outside of Babel.
 // eslint-disable-next-line import/extensions
 import { controllerStatus } from './motion-preflight.js';
+// eslint-disable-next-line import/extensions
+import { createAxisAMotion } from './axis-a-motion.js';
+// eslint-disable-next-line import/extensions
+import { createOriginA } from './origin-a.js';
+// eslint-disable-next-line import/extensions
+import { axisAEnabled } from './report-proof.js';
 
 export const AXES = ['X', 'Y', 'Z'];
 export const STEPS = [0.01, 0.1, 1, 10, 25, 50, 100];
@@ -100,7 +106,8 @@ const STOP_REASONS = {
   spindle: 'bouton Arrêter la broche',
   // Lot C1: seen by the watch of a move, not asked for by the operator.
   spindleProof: 'broche commandée, ou vitesse de broche non rapportée, pendant le déplacement',
-  program: 'programme remplacé pendant le cadrage'
+  program: 'programme remplacé pendant le cadrage',
+  axisA: 'position A perdue pendant le déplacement'
 };
 // A framing (laser or CNC) holds the machine from its first line to its end: no other move,
 // zero or framing starts meanwhile, even between two of its lines (lot F1, review D1).
@@ -326,6 +333,7 @@ export const createMotion = (deps) => {
   } = deps;
   // Lot C1 (report-proof.js): what the reports carried by themselves.
   const { proof } = deps;
+  const angularMotion = createAxisAMotion(deps);
   const throwIf = (err) => {
     if (err) {
       throw err;
@@ -375,6 +383,11 @@ export const createMotion = (deps) => {
     if (!p) {
       return true;
     }
+    // Publication may settle a line before its supervisor tick. Keep an A line pending until
+    // its loss has gone through the ordinary cancellation path, even if XYZ already say Idle.
+    if (p.axis === 'A' && !s.cancel && angularMotion.lost(c, r, p.axisALoss)) {
+      return false;
+    }
     const state = activeOf(c);
     const answered = p.t.oks >= 1 && r.reports >= p.t.reportsAtOk + 2 && state !== 'Jog';
     const age = clock() - p.sentAt;
@@ -402,10 +415,10 @@ export const createMotion = (deps) => {
     return false;
   };
 
-  const send = (c, r, kind, line, limitMs) => {
+  const send = (c, r, kind, line, limitMs, details = {}) => {
     const s = stateOf(r);
     const t = answers(c, r);
-    s.pending = { t, kind, line, sentAt: clock(), mark: r.reports, limitMs, startups: r.startups };
+    s.pending = { t, kind, line, sentAt: clock(), mark: r.reports, limitMs, startups: r.startups, ...details };
     c.command('gcode', line);
     changed();
     return s.pending;
@@ -505,6 +518,15 @@ export const createMotion = (deps) => {
   // One discrete step.
   const step = (c, r, body, actor) => {
     moveReady(c, r);
+    if (body.axis === 'A' && angularMotion.enabled()) {
+      const p = angularMotion.params(c, r, body);
+      const line = jogLine('A', p.distance, p.feed);
+      const axisALoss = r.axisALoss || 0;
+      const ref = { hints: r.spinHints };
+      const pending = send(c, r, 'jog', line, p.ms + 10000, { axis: 'A', transportId: body.transportId, ref, axisALoss });
+      watchStep(c, r, pending, body.transportId, actor);
+      return { message: 'Pas A de ' + fmt(p.distance) + '° envoyé.', code: 'ETOUCH_AXIS_A_SENT', params: { step: fmt(p.distance) }, command: line };
+    }
     const p = jogParams(c, body, false);
     if (p.step > MAX_SPINDLE_STEP_MM && spindleOn(c)) {
       throw refusal('Broche en rotation : pas de ' + fmt(MAX_SPINDLE_STEP_MM) + ' mm au plus (maintien continu refusé). Arrêtez la broche (M5) pour de plus grands déplacements.',
@@ -561,7 +583,15 @@ export const createMotion = (deps) => {
   const watchStep = (c, r, pending, transportId, actor) => {
     const s = stateOf(r);
     const check = () => {
-      if (s.pending !== pending || s.session || s.cancel || !connected(c) || settle(c, r)) {
+      if (s.pending !== pending || s.session || s.cancel || !connected(c)) {
+        return;
+      }
+      // Before settling on XYZ: a transient loss of A is never erased by its next report.
+      if (pending.axis === 'A' && angularMotion.lost(c, r, pending.axisALoss)) {
+        cancel(c, r, 'axisA');
+        return;
+      }
+      if (settle(c, r)) {
         return;
       }
       if (!motionEnabled(config)) {
@@ -788,6 +818,9 @@ export const createMotion = (deps) => {
 
   const start = (c, r, body, actor) => {
     gate(c, r, 'jogContinuous');
+    if (body.axis === 'A' && angularMotion.enabled()) {
+      angularMotion.continuous();
+    }
     moveReady(c, r);
     const p = jogParams(c, body, true);
     // Lot C1: the coded refusal of the spindle proof (the old guard keeps its own sentence below).
@@ -939,6 +972,7 @@ export const createMotion = (deps) => {
       return;
     }
     s.frame = null;
+    session.errors.done();
     const cnc = session.kind === 'cnc';
     let message = STOP_REASONS[why] || why || result;
     if (session.code) {
@@ -996,6 +1030,10 @@ export const createMotion = (deps) => {
     // Lot C1: from the proof of its M5 on (a laser at rest in M4 is no sign before it).
     if (session.ref && proof.spindleWatch(r, session.ref)) {
       return 'spindleProof';
+    }
+    // Keep the received refusal and its settling path ahead of the A fallback.
+    if (!session.errors.error && !(session.pending && session.pending.t.error) && deps.axisASequence && deps.axisASequence.changed(c, r, session.axisARef)) {
+      return 'axisA';
     }
     return '';
   };
@@ -1060,7 +1098,10 @@ export const createMotion = (deps) => {
     } else if (state !== 'Idle' && state !== 'Jog') {
       cause = state || 'inconnu';
     }
-    return cause ? ['state', 'ETOUCH_FRAME_STATE', { state: cause }] : null;
+    if (cause) {
+      return ['state', 'ETOUCH_FRAME_STATE', { state: cause }];
+    }
+    return null;
   };
 
   // The work offset in X and Y (MPos − WPos of the last report itself) differs from the one of the
@@ -1184,8 +1225,11 @@ export const createMotion = (deps) => {
     const stop = cncStop(c, r, session);
     if (stop) {
       abortFrame(c, r, session, 'cancelled', stop[0], stop[1], stop[2]);
+    } else if (session.check && deps.axisASequence && deps.axisASequence.changed(c, r, session.axisARef)) {
+      // Reuse the line's checks: an applicable XYZ refusal must keep its reason and D2 effects.
+      session.check();
     }
-    return !!stop;
+    return r.motion.frame !== session;
   };
 
   // plan: { lines, limits (ms per line), bounds, feed }, checked by the caller; a CNC plan
@@ -1199,10 +1243,12 @@ export const createMotion = (deps) => {
           !Number.isFinite(plan.offset.x) || !Number.isFinite(plan.offset.y) : plan.lines.some((line) => !FRAME_LINE.test(line)))) {
       throw conflict('Cadrage invalide.');
     }
+    const axisARef = deps.axisASequence ? deps.axisASequence.capture(c, r) : null;
     const s = stateOf(r);
     const session = {
       id: crypto.randomBytes(12).toString('hex'),
       kind: cnc ? 'cnc' : 'laser',
+      axisARef,
       lines: plan.lines.slice(),
       limits: plan.limits.slice(),
       index: 0,
@@ -1215,6 +1261,8 @@ export const createMotion = (deps) => {
       since: Date.now(),
       // A banner after this ends the sequence without a byte more (both kinds, P3).
       startups: r.startups,
+      // A line's tracker ends at settle(); keep board errors through the interline proof waits.
+      errors: answers(c, r),
       // Lot C1: when the line sent last was seen over (null while it runs), the wait of each line
       // after the first, and what the spindle watch compares with (a laser: from the proof of its M5).
       settledAt: null,
@@ -1248,7 +1296,26 @@ export const createMotion = (deps) => {
         params: null
       });
     }
+    const refuseBoardError = () => {
+      const error = session.errors.error || (session.pending && session.pending.t.error);
+      if (!error) {
+        return false;
+      }
+      if (cnc) {
+        // error:15 questions the zero used by the board's soft limits, between lines too.
+        if (error === 15) {
+          r.offset.invalidate('frame');
+        }
+        abortFrame(c, r, session, 'refused', 'error:' + error, 'ETOUCH_FRAME_REFUSED', { n: error });
+      } else {
+        endFrame(c, r, session, 'refused', 'error:' + error);
+      }
+      return true;
+    };
     const sendNext = () => {
+      if (refuseBoardError()) {
+        return;
+      }
       const i = session.index;
       if (session.settledAt !== null) {
         session.waits.push(Math.round(clock() - session.settledAt));
@@ -1259,6 +1326,20 @@ export const createMotion = (deps) => {
       session.pending = send(c, r, /^\$J=/.test(session.lines[i]) ? 'jog' : 'frame', session.lines[i], session.limits[i]);
       // A line of a framing: after a banner, nothing automatic is written for it (cancel, forget).
       session.pending.framed = true;
+    };
+    // A is the fallback after every applicable historical check, including a completed line's
+    // arrival and board error. Still stop at this same step when that line or a proof must wait.
+    const stopForAxisA = () => {
+      if (!deps.axisASequence || !deps.axisASequence.changed(c, r, session.axisARef)) {
+        return false;
+      }
+      const current = deps.axisAView(c, r);
+      abortFrame(c, r, session, 'cancelled', 'position', 'ETOUCH_FRAME_POSITION', {
+        axis: 'A',
+        reported: Number.isFinite(current.mpos) ? fmt(current.mpos) : '?',
+        expected: session.axisARef ? fmt(session.axisARef.m) : '?'
+      });
+      return true;
     };
     // One supervision step of a CNC framing (§ 5.2): every stop condition first, then the line sent
     // last until it is answered, at rest and arrived, then the next one, only with a stream open.
@@ -1274,21 +1355,18 @@ export const createMotion = (deps) => {
         abortFrame(c, r, session, 'cancelled', 'state', 'ETOUCH_FRAME_STATE', { state: 'foreign' });
         return;
       }
+      if (refuseBoardError()) {
+        return;
+      }
       if (session.verified < session.index) {
-        if (p.t.error) {
-          // error:15 is a target refused by the board's soft limits: the zero it applies is doubtful.
-          if (p.t.error === 15) {
-            r.offset.invalidate('frame');
-          }
-          abortFrame(c, r, session, 'refused', 'error:' + p.t.error, 'ETOUCH_FRAME_REFUSED', { n: p.t.error });
-          return;
-        }
         if (clock() - p.sentAt > p.limitMs) {
           abortFrame(c, r, session, 'cancelled', 'timeout', 'ETOUCH_FRAME_TIMEOUT', {});
           return;
         }
         if (!settle(c, r)) {
-          later(c, r, check, WATCH_MS);
+          if (!stopForAxisA()) {
+            later(c, r, check, WATCH_MS);
+          }
           return;
         }
         // Let go without its ok (link trouble, a line dropped): nothing proves where it went.
@@ -1312,7 +1390,9 @@ export const createMotion = (deps) => {
             abortFrame(c, r, session, 'cancelled', 'stale', 'ETOUCH_FRAME_STALE', {});
             return;
           }
-          later(c, r, check, WATCH_MS);
+          if (!stopForAxisA()) {
+            later(c, r, check, WATCH_MS);
+          }
           return;
         }
         const off = arrivalOff(r, session, session.index - 1);
@@ -1324,7 +1404,9 @@ export const createMotion = (deps) => {
         }
         session.verified = session.index;
         if (session.index >= session.lines.length) {
-          endFrame(c, r, session, 'ended', '');
+          if (!stopForAxisA()) {
+            endFrame(c, r, session, 'ended', '');
+          }
           return;
         }
         changed();
@@ -1341,7 +1423,9 @@ export const createMotion = (deps) => {
           }
           return;
         }
-        later(c, r, check, WATCH_MS);
+        if (!stopForAxisA()) {
+          later(c, r, check, WATCH_MS);
+        }
         return;
       }
       if (hold) {
@@ -1350,6 +1434,9 @@ export const createMotion = (deps) => {
           r.offset.invalidate('frame');
         }
         abortFrame(c, r, session, 'cancelled', hold[0], hold[1], hold[2]);
+        return;
+      }
+      if (stopForAxisA()) {
         return;
       }
       // Every proof is there: no wait is running.
@@ -1389,11 +1476,11 @@ export const createMotion = (deps) => {
         cancel(c, r, why);
         return;
       }
-      const p = s.pending;
-      const error = p && p.t.error;
+      const p = session.pending;
+      const error = session.errors.error || (p && p.t.error);
       if (settle(c, r)) {
         if (error) {
-          endFrame(c, r, session, 'refused', 'error:' + error);
+          refuseBoardError();
           return;
         }
         if (session.index >= session.lines.length) {
@@ -1426,6 +1513,7 @@ export const createMotion = (deps) => {
       }
       later(c, r, check, WATCH_MS);
     };
+    session.check = check;
     later(c, r, check, WATCH_MS);
     return {
       frameId: session.id,
@@ -1603,6 +1691,8 @@ export const createMotion = (deps) => {
     run: originRun
   };
 
+  const originAOperation = createOriginA({ ...deps, gate, atRest, connected });
+
   const reason = (fn) => {
     try {
       fn();
@@ -1632,6 +1722,25 @@ export const createMotion = (deps) => {
       continuous[axis] = jogReason || reason(() => gate(c, r, 'jogContinuous')) || continuousReason(c, r, axis);
     });
     const originReason = reason(() => originReady(c));
+    let axisAState = {};
+    if (axisAEnabled(config)) {
+      let refusalA = null;
+      const setOriginAReason = reason(() => {
+        try {
+          originAOperation.guard(c);
+        } catch (err) {
+          refusalA = err.code ? { code: err.code, params: err.params || {} } : null;
+          throw err;
+        }
+      });
+      axisAState = { canSetOriginA: !setOriginAReason,
+setOriginAReason,
+angularReferenceA: r.angularReferenceA === true,
+        refusals: { setOriginA: refusalA } };
+      const { refusal: jogA, ...jogAState } = angularMotion.view(c, r, () => moveReady(c, r));
+      Object.assign(axisAState, jogAState);
+      axisAState.refusals.jogA = jogA;
+    }
     const settings = allSettings(c);
     const maxFeed = {};
     AXES.forEach((axis) => {
@@ -1640,6 +1749,7 @@ export const createMotion = (deps) => {
     return {
       capabilities: capabilities(c, r),
       motion: {
+        ...axisAState,
         canJog: !jogReason,
         jogReason,
         continuousReason: continuous,
@@ -1745,7 +1855,22 @@ export const createMotion = (deps) => {
   // The framing in progress (lot F1): whether one runs, its supervision now, its end at a banner.
   const framingApi = { framing, supervise, restarted, bannerLeftover, moveReady };
   return {
-    perform, precheck, stop, moving, originOperation, snapshot, signature, transportClosed, holds, forget, jogReady, bound, frame, enabled, ...framingApi
+    perform,
+    precheck,
+    stop,
+    moving,
+    originOperation,
+    originAOperation,
+    snapshot,
+    signature,
+    transportClosed,
+    holds,
+    forget,
+    jogReady,
+    bound,
+    frame,
+    enabled,
+    ...framingApi
   };
 };
 
