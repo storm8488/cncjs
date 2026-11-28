@@ -50,7 +50,7 @@ export const setup = async ({
   settings = SETTINGS, at = [-100, -100, -60], wco = [-105, -105, -12], realD2 = false, wpos = false, laser = false, macros = [], fs = '0,0', rest = true, homed = true,
   // Axis A (lot L1): `a` a fourth value in every position field (a number, or a function called
   // for each report), `wcoA` a fourth value in every WCO: field, `config` more .cncrc keys.
-  a, wcoA, settingsBeforeRecord = false, config: moreConfig = {}
+  a, wcoA, settingsBeforeRecord = false, restartBeforeRecord = false, delayedSettings = false, config: moreConfig = {}
 } = {}) => {
   jest.useFakeTimers();
   const set = { ...settings, ...(wpos ? { 10: 0 } : {}), ...(laser ? { 32: 1 } : {}) };
@@ -71,7 +71,16 @@ export const setup = async ({
     written: [],
     commands: []
   };
-  Object.defineProperty(c, 'settings', { get: () => runner.settings });
+  let settingsCopy = runner.settings;
+  let delayActive = false;
+  Object.defineProperty(c, 'settings', { get: () => (delayedSettings && delayActive ? settingsCopy : runner.settings) });
+  if (delayedSettings) {
+    // GrblController publishes its runner's settings only on its 250 ms query timer.
+    const settingsTimer = setInterval(() => {
+      settingsCopy = runner.settings;
+    }, 250);
+    services.push({ dispose: () => clearInterval(settingsTimer) });
+  }
   Object.defineProperty(c, 'state', { get: () => runner.state });
   c.sender.toJSON = () => ({ ...c.sender.state });
   const REALTIME = { jogCancel: '\x85', reset: '\x18', feedhold: '!', cyclestart: '~' };
@@ -225,6 +234,11 @@ export const setup = async ({
   }
   ctx.say('Grbl ' + version + ' [\'$\' for help]');
   Object.keys(set).forEach((k) => ctx.say('$' + k + '=' + set[k]));
+  settingsCopy = runner.settings; // The initial read has reached a publication tick.
+  delayActive = true;
+  if (restartBeforeRecord) {
+    ctx.say('Grbl ' + version + ' [\'$\' for help]');
+  }
   ctx.generation = ctx.state().generation;
   ctx.service.openTransport('tA', A);
   ctx.service.openTransport('tB', B);

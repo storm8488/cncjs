@@ -1030,7 +1030,8 @@ export const createMotion = (deps) => {
     if (session.ref && proof.spindleWatch(r, session.ref)) {
       return 'spindleProof';
     }
-    if (deps.axisASequence && deps.axisASequence.changed(c, r, session.axisARef)) {
+    // Keep the received refusal and its settling path ahead of the A fallback.
+    if (!(session.pending && session.pending.t.error) && deps.axisASequence && deps.axisASequence.changed(c, r, session.axisARef)) {
       return 'axisA';
     }
     return '';
@@ -1458,7 +1459,7 @@ export const createMotion = (deps) => {
         cancel(c, r, why);
         return;
       }
-      const p = s.pending;
+      const p = session.pending;
       const error = p && p.t.error;
       if (settle(c, r)) {
         if (error) {

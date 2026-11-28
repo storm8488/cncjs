@@ -4,9 +4,14 @@ const { fixture, machine } = require('./test-real-motion.cjs');
 const available = { state: 'available', mpos: -180, wpos: 20, wco: -200, rested: true, scale: 'unqualified' };
 const snapshot = (axisA = available, patch = {}) => machine(Object.assign({ axisA, motion: Object.assign(machine().motion, { canSetOriginA: true, setOriginAReason: '', canJogA: true, jogAReason: '', jogAFeed: 720 }) }, patch));
 const warning = {
-  fr: 'Courses X, Y, Z vérifiées ; volume balayé par la pièce, le mandrin et le bridage non vérifié.',
-  en: 'X, Y, Z travel checked; swept volume of the workpiece, chuck and fixtures not checked.',
-  es: 'Recorridos X, Y, Z comprobados; volumen barrido por la pieza, el mandril y la sujeción sin comprobar.'
+  fr: 'Touch contrôle seulement les courses X, Y, Z ; le volume balayé par la pièce, le mandrin et le bridage n’est pas vérifié.',
+  en: 'Touch only checks X, Y, Z travel; the swept volume of the workpiece, chuck and fixtures is not checked.',
+  es: 'Touch solo controla los recorridos X, Y, Z; no se comprueba el volumen barrido por la pieza, el mandril y la sujeción.'
+};
+const outside = {
+  fr: 'Pas A refusé : la position machine doit rester dans la course de −$133 à 0°.',
+  en: 'A step refused: machine position must stay within travel from −$133 to 0°.',
+  es: 'Paso A rechazado: la posición máquina debe permanecer entre −$133 y 0°.'
 };
 let checks = 0;
 const eq = (a, b, m) => { assert.equal(a, b, m); checks++; };
@@ -40,7 +45,7 @@ function checkLayout() {
     f.push([snapshot()]); await f.flush();
     assert(f.nodes['jog-a-controls'], locale + ': A controls created'); checks++;
     eq(f.el('jog-a-controls').hidden, false); eq(f.el('jog-a-minus').textContent, 'A−'); eq(f.el('jog-a-plus').textContent, 'A+');
-    eq(f.el('jog-a-warning').textContent, warning[locale]); eq(f.requests.length, before);
+    eq(f.el('jog-a-warning').textContent, warning[locale], locale + ': warning describes the scope without asserting a completed check'); eq(f.requests.length, before);
     eq(f.el('jog-a-step').children.map(n => n.value).join(','), '0.1,1,5,15,45,90');
     // A remains a step while XYZ is in Continuous; no A pointerdown action.
     f.el('step-hold').click(); f.el('jog-a-step').value = '15'; f.el('jog-a-step').fire('change');
@@ -64,11 +69,18 @@ function checkLayout() {
     const edge = fixture({ locale });
     await edge.connect(snapshot(Object.assign({}, available, { mpos: 0 }), { motion: Object.assign(machine().motion, { canJogA: true, canSetOriginA: true, jogAFeed: 720, jogALimits: { low: -36000, high: 0 } }) }));
     eq(edge.el('jog-a-plus').disabled, true); eq(edge.el('jog-a-minus').disabled, false);
+    eq(edge.el('jog-origin-a-reason').hidden, false, locale + ': upper travel refusal is visible without hover');
+    eq(edge.el('jog-origin-a-reason').textContent, 'A+ : ' + outside[locale]);
+    eq(edge.el('jog-zero-a').disabled, false, 'travel refusal does not disable the zero');
     edge.push([snapshot(Object.assign({}, available, { mpos: -36000 }), { motion: Object.assign(machine().motion, { canJogA: true, canSetOriginA: true, jogAFeed: 720, jogALimits: { low: -36000, high: 0 } }) })]); await edge.flush();
     eq(edge.el('jog-a-minus').disabled, true); eq(edge.el('jog-a-plus').disabled, false);
+    eq(edge.el('jog-origin-a-reason').hidden, false, locale + ': lower travel refusal is visible without hover');
+    eq(edge.el('jog-origin-a-reason').textContent, 'A− : ' + outside[locale]);
+    edge.push([snapshot(available)]); await edge.flush();
+    eq(edge.el('jog-origin-a-reason').hidden, true, 'travel refusal disappears away from the edge');
     edge.push([snapshot(available, { control: { owner: { kind: 'touch', id: 'other', label: 'Other', present: true } } })]); await edge.flush();
     eq(edge.el('jog-a-plus').disabled, true); edge.el('jog-a-plus').fire('click'); await edge.flush(); eq(edge.motion().length, 0, 'ownership blocks A'); edge.controls().dispose();
   }
   checkLayout();
-  console.log('PASS axis A L3 page: ' + checks + ' checks (FR/EN/ES, absent/unknown/available, A steps while XYZ continuous, cap, cancellation, CSS budget).');
+  console.log('PASS axis A L3 page: ' + checks + ' checks (FR/EN/ES, absent/unknown/available, A steps while XYZ continuous, visible travel refusals, cap, cancellation, CSS budget).');
 })().catch(e => { console.error(e); process.exitCode = 1; });

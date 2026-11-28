@@ -436,7 +436,7 @@
       aOptions=make('label','ks-axis-a-options','jog-a-options');aOptions.appendChild(make('span','','',t('Pas A')));
       aSelect=make('select','','jog-a-step');aSelect.setAttribute('aria-label',t('Pas A'));[0.1,1,5,15,45,90].forEach(function(value){var option=make('option','','',String(value===0.1&&uiLocale.language!=='en'?'0,1':value)+' °');option.value=String(value);aSelect.appendChild(option);});aSelect.value='1';aOptions.appendChild(aSelect);
       aSelect.addEventListener('change',function(){var value=Number(aSelect.value);if([0.1,1,5,15,45,90].indexOf(value)>=0&&!hold&&!stepping){stepA=value;render();}else aSelect.value=String(stepA);});
-      aWarning=make('p','ks-help','jog-a-warning',t('Courses X, Y, Z vérifiées ; volume balayé par la pièce, le mandrin et le bridage non vérifié.'));
+      aWarning=make('p','ks-help','jog-a-warning',t('Touch contrôle seulement les courses X, Y, Z ; le volume balayé par la pièce, le mandrin et le bridage n’est pas vérifié.'));
       anchor.parentNode.insertBefore(aOptions,anchor);anchor.parentNode.appendChild(aWarning);
     }
     klass(screen,'ks-axis-a-enabled',!!a);
@@ -444,9 +444,11 @@
     klass(aPad.parentNode,'ks-axis-a-host',!!a);[aPad,aOptions,aWarning].forEach(function(node){prop(node,'hidden',!a);});
     if(!a)return;
     prop(aSelect,'disabled',!!hold||!!stepping||!!ticket||originBusy);
-    aButtons.forEach(function(b){var why=axisStepReason(Number(b.getAttribute('data-dir')));prop(b,'disabled',!!why);attr(b,'title',why||null);});
-    // One visible A reason avoids repeating the same missing evidence twice on the tablet.
-    var why=axisOriginState()||axisJogReason()||ours();setText(aOriginReason,why);prop(aOriginReason,'hidden',!why);
+    var stepReasons=[],jogWhy=moveReason('A');
+    aButtons.forEach(function(b){var direction=Number(b.getAttribute('data-dir')),why=axisStepReason(direction);prop(b,'disabled',!!why);attr(b,'title',why||null);if(why&&!jogWhy)stepReasons.push('A'+dir(direction)+' : '+why);});
+    // Keep travel refusals visible on touchscreens, with the affected direction.
+    // Shared state refusals stay single; zero and travel refusals can coexist.
+    var why=[axisOriginState()||axisJogReason()||ours()].concat(stepReasons).filter(Boolean).join(' ');setText(aOriginReason,why);prop(aOriginReason,'hidden',!why);
   }
   function paintOriginA(){
     var a=machine&&machine.axisA,anchor=$('jog-zero-xyz');

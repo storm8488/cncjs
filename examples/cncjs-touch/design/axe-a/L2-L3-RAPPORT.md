@@ -1,6 +1,8 @@
-# Axe A — correction L1, zéro L2 et pas L3
+# Axe A — correction L1, zéro L2 et pas L3, suites de l'avis Astra 10
 
-28 novembre 2026. Travail local dans `cncjs-wt/A`, référence annoncée `feat/axe-A`, HEAD `d55c4714`. Aucun commit, aucune modification de `.git`, aucun accès à la carte ni à la tablette. Les commandes des tests sont reçues par des contrôleurs fictifs et le vrai parseur Grbl de CNCjs.
+28 novembre 2026. Travail local dans `cncjs-wt/A`, branche vérifiée `feat/axe-A`, HEAD `843b805203d044047a541c81b933b0c0f5e30c7b`. Les lots L2/L3 sont déjà commités en `41b059c1` ; `843b8052` corrige leur banc navigateur. Cette passe corrige l'avis 10, sans commit, sans modification de `.git`, sans accès à la carte ni à la tablette. Les commandes des tests sont reçues par des contrôleurs fictifs et le vrai parseur Grbl de CNCjs.
+
+Les avis complets [Astra 9](AXE-A-AVIS-ASTRA-9.md) et [Astra 10](AXE-A-AVIS-ASTRA-10.md) sont recopiés avec titre et chemins relatifs. L'avis 9 sur `d55c4714` reste « à réaliser » : ses recommandations de cache et d'analyse asynchrone ne font pas partie des corrections demandées ici.
 
 ## Faits fournis par l'opérateur
 
@@ -12,9 +14,11 @@ T4 (`$J=` A), T8 (`G10 L20 P1 A0`) et T7 (bornes réellement appliquées par le 
 
 ### L1 — démarrage tardif de l'enregistrement
 
-À la création paresseuse de l'enregistrement, `axisAUnits` est initialisé par `reportUnitsOf(c)` : le contrôleur appartient à cette ouverture de port et peut avoir déjà reçu `$$`. Une bannière efface toujours cette connaissance ; un reset demandé maintient le verrou jusqu'à sa bannière ; un changement de `$13` abandonne les anciennes positions. Aucun ordre `$$` ajouté.
+Le premier correctif reprenait les caches du contrôleur à la création paresseuse ; l'avis 10 a montré qu'ils pouvaient précéder la dernière bannière. `GrblRunner.settingsSinceStartup` mémorise maintenant les réponses dès la construction du runner de cette ouverture de port et est vidé **avant** chaque événement `startup`. Cette table représente directement la génération de démarrage courante : aucun compteur ni écouteur supplémentaire n'est nécessaire. Le cache public historique de CNCjs reste intact. Touch reprend seulement les cinq valeurs utiles à A depuis cette table, après validation numérique ; aucune provenance disponible signifie aucune reprise de cache.
 
-Le banc C1 possède l'option `settingsBeforeRecord` : bannière et réglages passent dans le vrai parseur avant l'enregistrement, puis des rapports à quatre valeurs suffisent. Test rouge observé : **1 échec / 1**. Après correction, les quatre suites L1 ciblées donnaient **64 / 64**, sans modification de leurs attentes.
+Les événements `settings` mémorisent la valeur validée de **`payload.value`**, y compris `$13`, sans attendre la copie `c.settings` du timer de 250 ms. Une valeur invalide remplace l'ancienne permission par une inconnue. L'unité lue doit aussi concorder avec le `$13` courant du runner : une écriture optimiste de `$13` par le contrôleur n'est pas une preuve de lecture. Cette concordance s'applique à la réception des positions et à leur publication ; des rapports reçus pendant un désaccord d'unité ne peuvent pas réapparaître ensuite. Un reset demandé maintient le verrou jusqu'à sa bannière. Aucun ordre `$$` ajouté.
+
+Le banc C1 reproduit désormais aussi le timer de copie de 250 ms et un redémarrage avant l'enregistrement. « Réglages → bannière → création → rapports A » reste inconnu ; `$13` seul ne requalifie pas les autres réglages. « Bannière → réglages → création » est disponible sans relecture. Les tests du premier correctif L1 sont conservés ; les contre-exemples de l'avis 10 sont ajoutés dans `axis-a-settings-review.test.js`.
 
 ### L2 — zéro A indépendant
 
@@ -30,15 +34,19 @@ Correction de priorité après revue : la garde A vient après toutes les gardes
 
 La même priorité s'applique à la fin d'une ligne de cadrage : arrivée X incorrecte, `error:15` et délai dépassé conservent leur motif, leur résultat et l'invalidation D2 historique, même si A est perdue au même instant. La garde A sert de repli après les contrôles applicables, avant attente, ligne suivante ou succès ; la supervision événementielle réutilise ce même contrôle. Une perte de A seule annule toujours au premier contrôle de 50 ms, sans envoyer de ligne suivante.
 
+**Suite à l'avis 10 :** le repli A du palpage plaque, du palpage bloc et du cadrage laser laisse maintenant la priorité à une erreur carte déjà reçue. Les chemins existants traitent cette erreur et conservent leurs motifs, commandes, invalidations et nettoyages modaux. Le laser consulte le suivi de la ligne conservé dans sa session, même si une publication a déjà soldé le déplacement. Six tests comparent `error:15` et `error:20` avec et sans A : mêmes octets et commandes horodatées, aucune ligne de déplacement suivante.
+
+**Arrêt pendant le zéro A :** l'annulation de la transaction ne termine plus le traitement de la demande. Un rapport `Jog` arrivé avant le contrôle de 50 ms conduit immédiatement à `0x85` ; Run/Hold suivent `halt`, Home/Door gardent leur reset historique. Le retour sans commande est réservé à Idle, workflow au repos, sans déplacement ni homing suivi, sans commande en tampon ni arrêt de broche requis par `haltPlan`. Des commandes sender non acquittées ou un feeder en attente suivent aussi hold puis reset. La réponse `$#` tardive ne déclenche jamais le `G10` annulé.
+
 ### L3 — pas angulaires
 
-`axis-a-motion.js` reste séparé de la liste XYZ `AXES`. Pas acceptés : 0,1 / 1 / 5 / 15 / 45 / 90°. A doit être disponible et immobile sur deux rapports ; `$13=0`, `$103` qualifié à ±0,001, `$113` positif, `$133` positif et `$20=1` doivent être connus. Après une bannière, les réglages antérieurs conservés par CNCjs ne satisfont plus ces gardes : chaque valeur doit être relue. Lors de la première création d'enregistrement seulement, les réglages de cette ouverture de port sont repris, comme pour L1.
+`axis-a-motion.js` reste séparé de la liste XYZ `AXES`. Pas acceptés : 0,1 / 1 / 5 / 15 / 45 / 90°. A doit être disponible et immobile sur deux rapports ; `$13=0`, `$103` qualifié à ±0,001, `$113` positif, `$133` positif et `$20=1` doivent être connus. Après une bannière, les réglages antérieurs conservés par CNCjs ne satisfont plus ces gardes : chaque valeur doit être relue. À la création tardive, seules les réponses de la dernière génération de démarrage sont reprises, comme pour L1.
 
 Chaque pas exige la preuve broche C1 complète, même à 0,1° : FS explicite nul et M5 récent. La propriété « La main » et les contrôles communs restent ceux des déplacements existants. La cible machine doit rester dans `[-$133, 0]`. Vitesse par défaut `min(720, $113)` en °/min, arrondie vers le bas au millième pour respecter le plafond. Une vitesse explicitement excessive est refusée. Ligne : `$J=G91 G21 A<pas signé> F<vitesse>`. Perte de A pendant le pas : annulation par le chemin existant `0x85`, y compris pour une perte 4→3→4 entre deux contrôles ou pendant l'appel d'écriture. Le continu A est refusé avec une raison « prévu plus tard ».
 
 ### Page et simulateur
 
-Écran 3 : A pièce sous Z, « Zéro A ici » et sa raison serveur, deux boutons A−/A+ et un choix de pas. Les contrôles restent cachés sans configuration A. « Zéro XYZ ici » conserve X, Y, Z. Texte permanent : « Courses X, Y, Z vérifiées ; volume balayé par la pièce, le mandrin et le bridage non vérifié. » Traductions FR/EN/ES et règle de cache du projet appliquées.
+Écran 3 : A pièce sous Z, « Zéro A ici » et sa raison serveur, deux boutons A−/A+ et un choix de pas. Les contrôles restent cachés sans configuration A. « Zéro XYZ ici » conserve X, Y, Z. Un refus par la course est maintenant **visible**, préfixé par A+ ou A−, notamment à MPos A=0 et A=−$133 ; le zéro pièce ne déplace pas ces bornes machine. Texte permanent FR : « Touch contrôle seulement les courses X, Y, Z ; le volume balayé par la pièce, le mandrin et le bridage n’est pas vérifié. » Même périmètre en EN/ES. Les tests vérifient les deux bornes dans les trois langues, avec la conservation des refus globaux.
 
 Le simulateur conserve trois axes par défaut. Option `axisA:true` : quatrième valeur, décalages A dans `$#`, `G10 L20` A, `$J=` A et course bornée. Une variante `axisAOriginApplies:false` reproduit un décalage enregistré mais non appliqué. Cela ne qualifie pas le firmware réel.
 
@@ -52,7 +60,14 @@ Le simulateur conserve trois axes par défaut. Option `axisA:true` : quatrième 
 - Le rejeu complet avec A actif utilise A confirmé (zéro ou angle non nul), condition nécessaire au cadrage L2. Les cas A inconnu et A tournant vérifient séparément les différences attendues de refus de séquence, l'identité de tous les autres champs et l'absence d'écriture ou délai. B remplace A pour le refus commun d'un axe non pris en charge ; le refus historique de A sans réglage reste couvert dans les suites L3 et de séquences. La chronologie des commandes est désormais aussi comparée dans le rejeu L1. L'identité **sans réglage A**, y compris avec A variable, reste intégrale.
 - La version unique de cache passe de `v2v` à `v2w`. Avec l'autorisation reçue, les neuf anciens bancs sont alignés par exactement **20 remplacements littéraux** dans les attentes, faux workers et texte de résultat associé, sans autre changement de leur contenu. Le vérificateur confirme la cohérence des ressources de production en `v2w`.
 
-## Fichiers
+## Fichiers de cette passe
+
+- Serveur (5) : `src/server/controllers/Grbl/GrblRunner.js`, `src/server/services/touch/{job-service,plate-probe,block-probe,motion}.js`.
+- Bancs serveur (4) : nouveaux `axis-a-settings-review.test.js`, `axis-a-board-errors.test.js` ; ajouts dans `axis-a-origin.test.js` et `support/c1-bench.js`.
+- Page et bancs (4) : `touch/real-motion.js`, `touch/i18n-messages-origin.js`, `test-axis-a-l3.cjs`, `test-axis-a-l2-l3-browser.cjs` sous `examples/cncjs-touch/`.
+- Documentation (3) : les avis 9/10 et ce rapport. Les 16 fichiers restent non commités.
+
+## Fichiers des lots L2/L3 initiaux
 
 - Serveur : `job-service.js`, `report-proof.js`, `motion.js`, `work-offset.js`, `plate-probe.js`, `block-probe.js` ; nouveaux `origin-a.js`, `axis-a-motion.js`, `axis-a-sequence.js`.
 - Banc serveur : `__tests__/support/c1-bench.js` (option de création tardive) ; nouveaux `axis-a-late-record.test.js`, `axis-a-origin.test.js`, `axis-a-l3.test.js`, `axis-a-sequences.test.js`, `axis-a-sequence-review.test.js` ; adaptation ciblée autorisée de `axis-a-reset.test.js` et `axis-a-l1.test.js`.
@@ -63,7 +78,35 @@ Le simulateur conserve trois axes par défaut. Option `axisA:true` : quatrième 
 - Attentes de cache uniquement : `test-preview-worker.cjs`, `test-preview-3d.cjs`, `test-connect-cnc.cjs`, `test-v2-gate.cjs`, `test-v2-i18n.cjs`, `test-v2-observation-lifecycle.cjs`, `test-more-screen.cjs`, `test-transverse-screen.cjs`, `test-program-analysis.cjs`.
 - Documentation : ce rapport et `design/refonte/PROTOCOLE-ESSAI.md`.
 
-## Vérifications finales
+## Vérifications de l'avis 10
+
+Les quatre points serveur ont chacun leur reproduction rouge avant changement de production. Les attentes des tests historiques ne sont pas modifiées.
+
+| Défaut | Avant correction | Après correction |
+|---|---|---|
+| 1 — valeurs reçues avant copie à 250 ms | **12/12 échecs** : `$103`, `$113`, `$133`, `$20`, `$13`, plafond par défaut et valeurs invalides | **13/13 réussis**, avec un cas supplémentaire sur l'écriture optimiste de `$13` |
+| 2 — provenance lors de la création tardive | **1 échec / 2 tests** : les caches antérieurs à la dernière bannière libéraient A | **2/2 réussis** ; les deux ordres d'événements restent distingués |
+| 3 — Arrêter pendant le zéro A | **5 échecs / 6 nouveaux tests** : Jog, Run, Hold, Home et Door ; Idle déjà correct | **8/8 réussis**, avec sender/feeder en attente ; suite zéro A complète **62/62** |
+| 4 — erreur carte puis perte A | **6/6 échecs** : plaque, bloc et laser × `error:15` / `error:20` | **6/6 réussis**, raisons et effets historiques comparés sans A |
+| Page — motif visible et texte de périmètre | Deux exécutions rouges distinctes : motif caché, puis ancien texte | **18 nouveaux contrôles réussis**, inclus dans les **153** du banc L3 |
+
+Le premier journal serveur rouge totalise **18 échecs, 56 réussites, 74 tests**. Le point 4 a été reproduit séparément. Cette passe ajoute au total **29 tests Jest** : 15 réglages/provenance, 8 arrêt, 6 erreurs carte.
+
+| Commande / portée | Résultat observé |
+|---|---|
+| `npx.cmd jest src/server/services/touch src/server/services/cncengine src/server/api grbl-simulator --coverage=false` | **78/78 suites, 2255/2255 tests réussis, 0 échec, 0 instantané Jest**, sortie 0 ; **91,754 s**. |
+| `node examples/cncjs-touch/verify-project.cjs` | **238/238 contrôles réussis**, sortie 0. |
+| `node examples/cncjs-touch/test-axis-a-l2.cjs` | **81/81 contrôles réussis**, sortie 0. |
+| `node examples/cncjs-touch/test-axis-a-l3.cjs` | **153/153 contrôles réussis**, sortie 0. |
+| `node examples/cncjs-touch/test-axis-a-l2-l3-browser.cjs` | **SKIP, 0 contrôle**, sortie 0 : `timeout Page.enable` avant navigation. Aucune nouvelle validation du rendu. |
+| `npx.cmd eslint` sur les **9 fichiers src/server** de cette passe | **0 erreur, 0 avertissement**, sortie 0. |
+| `git diff --check` en lecture seule ; intégrité des copies d'avis | **0 erreur** ; corps des deux avis identiques aux sources après remplacement des liens absolus. HEAD inchangé. |
+
+Le banc navigateur de `843b8052` avait été annoncé réussi à **315 contrôles** par l'opérateur. Cela ne vaut pas résultat de cette passe : ses deux essais locaux ont échoué avant navigation. Le banc étendu vise 15 états (3 langues × absent, inconnu, disponible, borne haute, borne basse) et vérifiera aussi visibilité, texte, rectangles et accès tactile des refus lorsqu'un navigateur pourra être piloté.
+
+Traces locales : `output/axis-a-astra10-settings-stop-before.log`, `output/axis-a-astra10-settings-stop-after.log`, `output/axis-a-astra10-stop-final.log`, `output/axis-a-astra10-jest.log`, `output/axis-a-astra10-verify.log`, `output/axis-a-astra10-l2.log`, `output/axis-a-astra10-l3.log`, `output/axis-a-astra10-browser.log`, `output/axis-a-astra10-eslint.log` et `output/axis-a-l2-l3-browser/measurements.json`. L'avertissement expérimental Node `localStorage` est sans échec de test. Aucun processus tiers n'a été arrêté.
+
+## Vérifications historiques des lots L2/L3 (avant l'avis 10)
 
 | Commande / portée | Résultat observé |
 |---|---|
@@ -90,6 +133,6 @@ Traces de cette passe : `output/axis-a-jest-followup.log`, `output/axis-a-verify
 
 Les calculs, le vrai parseur, le service, le simulateur et les bancs de page ne prouvent ni l'arrêt physique de la broche, ni les angles ou collisions réels, ni l'arrivée de `0x85` si la liaison tombe. La tenue mécanique reste absente. Aucun essai ni déploiement matériel n'a été fait.
 
-Le budget de la colonne A est **646,8 / 663 px** dans le banc CSS à 1366×911, avec trois lignes de 16 px supposées pour l'avertissement et la raison. Les deux boutons A de 48 px occupent l'espace entre les boutons Z ; les six flèches XYZ de 96 px sont conservées. **Ce calcul ne mesure pas les glyphes ni les rectangles d'un navigateur** : absence réelle de défilement, textes longs et usage tactile restent à vérifier. Les tentatives navigateur utilisent une fixture locale sur `127.0.0.1`, sans accès aux adresses machine.
+Le budget théorique de la colonne A reste **646,8 / 663 px** dans le banc CSS à 1366×911, avec trois lignes de 16 px supposées pour l'avertissement et la raison. Les deux boutons A de 48 px occupent l'espace entre les boutons Z ; les six flèches XYZ de 96 px sont conservées. **Ce calcul ne mesure pas les glyphes ni les rectangles d'un navigateur** : le nouveau texte et les motifs de borne visibles restent à mesurer, ainsi que l'absence réelle de défilement et l'usage tactile. Le banc navigateur étendu couvre ces cas, mais n'a pas dépassé `Page.enable` dans cette passe. Ses tentatives utilisent une fixture locale sur `127.0.0.1`, sans accès aux adresses machine.
 
 Suivre la section axe A L2/L3 de `../refonte/PROTOCOLE-ESSAI.md` : T4 pour l'acceptation des pas `$J=` A, T8 pour le zéro A et ses preuves, puis les gestes de la tablette à 1366×911. Relever les réponses brutes et les quatre valeurs avant/après. En cas de refus ou de zéro non confirmé, arrêter l'essai et conserver les relevés ; ne pas contourner le refus.

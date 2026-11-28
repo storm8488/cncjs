@@ -10,7 +10,7 @@
 ['Déplacement A indisponible.','A move unavailable.','Movimiento A no disponible.'],
 ['Pas A hors course.','A step outside travel.','Paso A fuera de recorrido.'],
 ['position A perdue','A position lost','posición A perdida'],
-['Courses X, Y, Z vérifiées ; volume balayé par la pièce, le mandrin et le bridage non vérifié.','X, Y, Z travel checked; swept volume of the workpiece, chuck and fixtures not checked.','Recorridos X, Y, Z comprobados; volumen barrido por la pieza, el mandril y la sujeción sin comprobar.']
+['Touch contrôle seulement les courses X, Y, Z ; le volume balayé par la pièce, le mandrin et le bridage n’est pas vérifié.','Touch only checks X, Y, Z travel; the swept volume of the workpiece, chuck and fixtures is not checked.','Touch solo controla los recorridos X, Y, Z; no se comprueba el volumen barrido por la pieza, el mandril y la sujeción.']
 );
 
 

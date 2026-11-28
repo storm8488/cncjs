@@ -393,7 +393,8 @@ export const createPlateProbe = (deps) => {
       } else if (proof.spindleWatch(r, probing.ref)) {
         // Lot C1: a sign of a running spindle since the start, or no whole FS: for 2.5 s.
         stop(c, r, 'ETOUCH_PLATE_SPINDLE');
-      } else if (axisASequence && axisASequence.changed(c, r, probing.axisARef)) {
+      } else if (!probing.error && axisASequence && axisASequence.changed(c, r, probing.axisARef)) {
+        // A received board refusal is handled by quiet(), with its historical reason and cleanup.
         stop(c, r, 'ETOUCH_PLATE_POSITION');
       }
     };

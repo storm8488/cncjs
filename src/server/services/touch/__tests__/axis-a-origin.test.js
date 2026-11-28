@@ -286,6 +286,54 @@ describe('L2: zero A through the real Grbl parser and service', () => {
     expect(b.result).toHaveProperty('err');
   });
 
+  test.each([
+    ['Idle', []],
+    ['Jog', ['\x85']],
+    ['Run', ['!', '\x18']],
+    ['Hold:0', ['\x18']],
+    ['Home', ['\x18']],
+    ['Door:0', ['\x18']]
+  ])('Astra 10: Stop during the pending zero also stops the current %s state', async (state, expected) => {
+    const b = await board();
+    const answer = b.onLine;
+    b.onLine = () => {};
+    await launch(b);
+    const before = b.c.written.length;
+    // External movement arrives before the next 50 ms transaction supervisor.
+    b.rep(state);
+    await b.req('stop');
+    expect(b.c.written.slice(before)).toEqual(state === 'Run' ? ['!'] : expected);
+    if (state === 'Run') {
+      b.rep('Hold:0');
+      await b.tick(50);
+    }
+    expect(b.c.written.slice(before)).toEqual(expected);
+    answer('$#');
+    await b.tick(100);
+    expect(b.lines().filter((line) => /^G10/.test(line))).toEqual([]);
+    expect(b.result).toHaveProperty('err');
+  });
+
+  test.each(['sender', 'feeder'])('Astra 10: Idle with pending %s work still uses halt after cancelling the zero', async (pending) => {
+    const b = await board();
+    b.onLine = () => {};
+    await launch(b);
+    if (pending === 'sender') {
+      b.c.sender.state.sent = 1;
+      b.c.sender.state.received = 0;
+    } else {
+      b.c.feeder.toJSON = () => ({ queue: 1, pending: true });
+    }
+    const before = b.c.written.length;
+    await b.req('stop');
+    expect(b.c.written.slice(before)).toEqual(['!']);
+    b.rep('Hold:0');
+    await b.tick(50);
+    expect(b.c.written.slice(before)).toEqual(['!', '\x18']);
+    expect(b.lines().filter((line) => /^G10/.test(line))).toEqual([]);
+    expect(b.result).toHaveProperty('err');
+  });
+
   test('a transient alarm during the write cannot be cleared into a successful proof', async () => {
     const b = await board();
     b.write = () => {

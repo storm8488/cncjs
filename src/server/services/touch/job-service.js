@@ -103,6 +103,19 @@ const allSettings = (c) => {
   return out;
 };
 
+const AXIS_A_SETTINGS = ['$13', '$20', '$103', '$113', '$133'];
+const axisASettingValue = (value) => {
+  const n = typeof value === 'string' && value.trim() !== '' && value.length < 32 ? Number(value) : value;
+  return typeof n === 'number' && Number.isFinite(n) ? n : null;
+};
+const unitsOfSetting = (value) => {
+  const n = axisASettingValue(value);
+  if (n === 0) {
+    return 'mm';
+  }
+  return n === 1 ? 'in' : null;
+};
+
 const firmwareOf = (c) => {
   const v = c.settings && c.settings.version;
   return typeof v === 'string' && v.length < 64 ? v : '';
@@ -277,8 +290,15 @@ export const createService = (store, config, clock = monotonic, options = {}) =>
   const axisAResetAt = new WeakMap();
   const axisAReadSettings = new WeakMap();
   const axisASettings = (c, r) => axisAReadSettings.get(r) || {};
+  const axisAReportUnits = (c, r) => {
+    const read = axisAUnits.get(r);
+    // GrblController also changes runner.$13 optimistically when sending $13=... .
+    // That is no reading, but a disagreement must invalidate any subsequent position.
+    const current = c.runner && c.runner.settings && c.runner.settings.settings;
+    return read && read === unitsOfSetting(current && current.$13) ? read : null;
+  };
   const axisAView = (c, r) => {
-    const view = axisA.view(r, { reportUnits: reportUnitsOf(c), held: axisAResetAt.get(r) === r.startups });
+    const view = axisA.view(r, { reportUnits: axisAReportUnits(c, r), held: axisAResetAt.get(r) === r.startups });
     const read = axisASettings(c, r).$103;
     const qualified = config.get('touch.axisA.qualified103');
     if (view.state === 'available' && typeof qualified === 'number' && Number.isFinite(qualified) && qualified > 0 &&
@@ -407,9 +427,15 @@ export const createService = (store, config, clock = monotonic, options = {}) =>
         generation: crypto.randomBytes(12).toString('hex')
       };
       proof.init(r);
-      axisAUnits.set(r, reportUnitsOf(c));
-      // Same connection bootstrap as $13; a banner below clears this separate provenance.
-      axisAReadSettings.set(r, { ...allSettings(c) });
+      // GrblRunner starts tracking replies at construction and clears them at every banner.
+      // A missing provenance (including an older/custom runner) never falls back to caches.
+      const read = c.runner.settingsSinceStartup || {};
+      const settings = {};
+      AXIS_A_SETTINGS.forEach((name) => {
+        settings[name] = axisASettingValue(read[name]);
+      });
+      axisAUnits.set(r, unitsOfSetting(settings.$13));
+      axisAReadSettings.set(r, settings);
       // D2: whether the work offset the board applies is proven equal to `$#` (work-offset.js).
       r.offset = workOffsetOf({
         axisAEnabled: () => axisAEnabled(config),
@@ -453,7 +479,7 @@ export const createService = (store, config, clock = monotonic, options = {}) =>
         r.reports += 1;
         proof.status(r, payload);
         if (axisAEnabled(config)) {
-          axisA.status(r, payload, { units: axisAUnits.get(r), held: axisAResetAt.get(r) === r.startups });
+          axisA.status(r, payload, { units: axisAReportUnits(c, r), held: axisAResetAt.get(r) === r.startups });
         } else if (r.axisA) {
           axisA.drop(r);
         }
@@ -655,13 +681,13 @@ export const createService = (store, config, clock = monotonic, options = {}) =>
         if (!payload || axisAResetAt.get(r) === r.startups) {
           return;
         }
-        if (['$13', '$20', '$103', '$113', '$133'].includes(payload.name)) {
-          axisAReadSettings.set(r, { ...axisASettings(c, r), [payload.name]: allSettings(c)[payload.name] });
+        if (AXIS_A_SETTINGS.includes(payload.name)) {
+          axisAReadSettings.set(r, { ...axisASettings(c, r), [payload.name]: axisASettingValue(payload.value) });
         }
         if (payload.name !== '$13') {
           return;
         }
-        const units = reportUnitsOf(c);
+        const units = unitsOfSetting(payload.value);
         if (axisAUnits.get(r) !== units && r.axisA) {
           axisA.drop(r);
         }
@@ -2435,14 +2461,13 @@ export const createService = (store, config, clock = monotonic, options = {}) =>
       }
     }
     const stopping = ['pause', 'stop', 'spindleStop'].includes(a) || (a === 'motion' && body.operation === 'jog-stop');
+    let originACancelled = false;
     // A stop ends the D2 transaction where it is: nothing more is written by it.
     if (stopping) {
       if (r.originACancel) {
         r.originACancel();
         r.ticket = null;
-        if (a !== 'spindleStop') {
-          return { message: 'Vérification du zéro A interrompue. Vérifiez la position A avant de continuer.' };
-        }
+        originACancelled = true;
       }
       r.offset.cancel();
       if (r.frameStarting) {
@@ -2453,6 +2478,12 @@ export const createService = (store, config, clock = monotonic, options = {}) =>
           return { message: START_CANCELLED };
         }
       }
+    }
+    // Cancelling the zero is not a machine stop. Only an actually idle machine with
+    // no queued work can finish here; otherwise continue through the existing stop paths.
+    if (originACancelled && a !== 'spindleStop' && c.workflow.state === 'idle' &&
+        controllerStatus(c).activeState === 'Idle' && !moves.moving(c, r) && !homingActive(r) && !haltPlan(c)) {
+      return { message: 'Vérification du zéro A interrompue. Vérifiez la position A avant de continuer.' };
     }
     if (body.generation !== undefined && body.generation !== r.generation && !stopping) {
       throw conflict('Le contrôleur a changé. Choisissez-le à nouveau.');
@@ -2808,7 +2839,8 @@ export const createService = (store, config, clock = monotonic, options = {}) =>
         return { message: 'Palpage interrompu. Vérifiez l’immobilisation ; le zéro Z n’est pas réglé.' };
       }
       const feeder = c.feeder.toJSON();
-      if (c.workflow.state === 'idle' && !['Run', 'Hold'].includes(activeState) && !feeder.queue && !feeder.pending) {
+      if (c.workflow.state === 'idle' && !['Run', 'Hold'].includes(activeState) && !feeder.queue && !feeder.pending &&
+          !(originACancelled && haltPlan(c))) {
         if (starting) {
           return { message: START_CANCELLED };
         }

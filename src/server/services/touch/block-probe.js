@@ -706,7 +706,8 @@ export const createBlockProbe = (deps) => {
       } else if (proof.spindleWatch(r, session.ref)) {
         // Lot C1: a sign of a running spindle since the start, or no whole FS: for 2.5 s.
         abort('ETOUCH_PROBE_SPINDLE');
-      } else if (axisASequence && axisASequence.changed(c, r, session.axisARef)) {
+      } else if (!probing.error && axisASequence && axisASequence.changed(c, r, session.axisARef)) {
+        // Leave a received board refusal to quiet()/classify(), including its historical stop effects.
         abort('ETOUCH_PROBE_POSITION', { axis: 'A' });
       }
     };
