@@ -30,7 +30,6 @@ export const ROTARY_REFUSAL_CASES = [
   ['motion not set before A', 'G21 G90 G94\nA90', 'motion'],
   ['units not set', 'G90 G94 G0 A90', 'units'],
   ['distance not set', 'G21 G94 G0 A90', 'distance'],
-  ['feed mode not set', 'G21 G90 G0 A90', 'feedMode'],
   ['Y and A', withA('G0 Y0 A90'), 'yWithA'],
   ['wrapped Y after first A', 'G21 G90 G94\nG0 A0\nG0 Y0\nG1 X12.3 Z-1.25 A47.33 F1000', 'yAfterA'],
   ['other coordinate system', withA('G55'), 'wcs'],

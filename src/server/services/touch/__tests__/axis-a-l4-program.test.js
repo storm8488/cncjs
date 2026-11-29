@@ -28,16 +28,26 @@ describe('L4 complete program contract, separate from XYZ travel', () => {
     expect(check.blocking).toEqual(old.blocking);
   });
 
-  test('a file refused on many lines keeps the state snapshot small', () => {
-    // Vectric rotary post: no G94, an A word on every pass.
-    const lines = ['G17', 'G21', 'G90', 'G0Z6.350', 'G0X0.000A0.000', 'S5000M3'];
+  // Vectric rotary post: no G94, an A word on every pass.
+  const vectric = (head) => {
+    const lines = [...head, 'G0Z6.350', 'G0X0.000A0.000', 'S5000M3', 'G0Z3.175', 'G1Z-0.171F333.3'];
     for (let i = 1; i <= 60; i++) {
-      lines.push(`G1A${(i * 0.459).toFixed(3)}Z-0.139`, 'G1X50.000Z-0.200 F1000');
+      lines.push(`G1A${(i * 0.459).toFixed(3)}Z-0.139`, 'G1X50.000Z-0.200F1000.0');
     }
-    const check = programCheck(lines.join('\n'), machine());
+    return lines.concat('G0Z6.350', 'M5', 'M2').join('\n');
+  };
+
+  test('a Vectric rotary file without G94 is accepted (the start proves G94 on the board)', () => {
+    const check = programCheck(vectric(['T1', 'G17', 'G21', 'G90']), machine());
+    expect(check.rotaryRefusals).toEqual([]);
+    expect(check.rotaryProgram.contract).toBe('wrapped');
+  });
+
+  test('a file refused on many lines keeps the state snapshot small', () => {
+    const check = programCheck(vectric(['G17', 'G90']), machine());
     expect(check.rotaryRefusals.length).toBe(20);
     expect(check.rotaryRefusalCount).toBeGreaterThan(20);
-    expect(check.rotaryRefusals[0]).toEqual(expect.objectContaining({ code: 'ETOUCH_START_ROTARY', reason: 'feedMode' }));
+    expect(check.rotaryRefusals[0]).toEqual(expect.objectContaining({ code: 'ETOUCH_START_ROTARY', reason: 'units' }));
   });
 
   test.each([[INDEXING, 'indexing'], [WRAPPED, 'wrapped'], ['G21 G90 G94 G1 A90 F360', 'indexing']])('valid %s', (text, contract) => {

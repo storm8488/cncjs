@@ -192,7 +192,9 @@ export const analyzeRotaryProgram = (source) => {
       refuse('feed');
     }
     if (has('A')) {
-      ['units', 'distance', 'feedMode'].forEach((mode) => {
+      // G94 may stay implicit (Vectric rotary posts never write it): the file cannot set G93
+      // (unsupported), and the start requires a fresh $G reporting G94 (axis-a-program.js).
+      ['units', 'distance'].forEach((mode) => {
         if (!state[mode]) {
           refuse(mode);
         }
