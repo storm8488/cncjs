@@ -217,7 +217,7 @@ const N1 = { tools: { list: [{ number: 1, text: '<img src=x onerror=alert(1)> & 
     p.node('pa-thickness').value = '12'; fire(p.node('pa-thickness'), 'change'); assert.equal(p.node('pa-stock').textContent, '! La fraise descend 8 mm sous le brut : elle touchera le martyr.');
   }
   // The real page loads the module after the screen it extends; operator texts carry no setting or G-code name.
-  assert(fs.readFileSync(path.join(__dirname, 'touch/index.html'), 'utf8').includes('<script defer src="check-screen.js?v=v2y"></script><script defer src="program-analysis.js?v=v2y"></script>'));
+  assert(fs.readFileSync(path.join(__dirname, 'touch/index.html'), 'utf8').includes('<script defer src="check-screen.js?v=v2z"></script><script defer src="program-analysis.js?v=v2z"></script>'));
   assert(!fs.readFileSync(path.join(__dirname, 'touch/simulation.html'), 'utf8').includes('program-analysis.js'), 'the simulator page, which has no style sheet for these screens, is left as it is');
   const literals = source.match(/'(?:[^'\\]|\\.)*'/g) || [];
   for (const s of literals) assert(!/\$\d|\b[GM]\d+\b/.test(s), 'technical operator text: ' + s);

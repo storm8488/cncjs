@@ -89,7 +89,10 @@
     if(preview&&(!selected||preview.file!==selected.file))preview=null;
     var axes=check&&check.axes,x=axes&&axes.X,y=axes&&axes.Y,b=preview&&preview.projection&&preview.projection.bounds;
     var width=x&&typeof x.min==='number'&&typeof x.max==='number'?x.max-x.min:b&&b[2]-b[0],height=y&&typeof y.min==='number'&&typeof y.max==='number'?y.max-y.min:b&&!preview.projection.rotary&&b[3]-b[1];
-    text('files-extent',selected&&isFinite(width)&&isFinite(height)?view.fmt(width)+' × '+view.fmt(height)+' mm':'—');
+    // Axis A (unrolled preview or the server's rotary metadata): X in mm, A in degrees.
+    var rp=view.rotaryProgram(check),turned=preview&&preview.projection&&preview.projection.rotary,turn=rp&&typeof rp.aMin==='number'&&typeof rp.aMax==='number'?rp.aMax-rp.aMin:turned&&b?b[3]-b[1]:null;
+    if(rp||turned)text('files-extent',selected&&typeof width==='number'&&isFinite(width)&&typeof turn==='number'&&isFinite(turn)?view.fmt(width)+' mm × '+view.fmt(turn)+'°':'—');
+    else text('files-extent',selected&&isFinite(width)&&isFinite(height)?view.fmt(width)+' × '+view.fmt(height)+' mm':'—');
     var z=check&&check.zMin;if(typeof z!=='number'&&preview&&preview.zBounds)z=preview.zBounds[0];
     text('files-depth',!selected||typeof z!=='number'?'—':z>=0?t('Ne descend pas sous le zéro'):view.fmt(-z)+' mm');
     var v=!selected?{text:t('Choisissez un fichier.'),remedy:''}:checking?{text:t('Vérification…'),remedy:''}:view.fileVerdict(check);

@@ -17,8 +17,10 @@
     }else{
       var b=meta.bounds;
       if(meta.version!==1||!Array.isArray(b)||b.length!==4||!b.every(function(v){return typeof v==='number'&&isFinite(v);})||b[2]<b[0]||b[3]<b[1])return null;
-      var sx=b[2]-b[0],sy=b[3]-b[1],scale=Math.min(880/(sx||1),440/(sy||1));
-      x=(960-sx*scale)/2+(point.x-b[0])*scale;y=540-(540-sy*scale)/2-(point.y-b[1])*scale;
+      var sx=b[2]-b[0],sy=b[3]-b[1],scale=Math.min(880/(sx||1),440/(sy||1)),scaleY=scale;
+      // Unrolled view (axis A, library-preview.js): X and A each stretched to fill the frame.
+      if(meta.rotary){scale=880/(sx||1);scaleY=440/(sy||1);}
+      x=(960-sx*scale)/2+(point.x-b[0])*scale;y=540-(540-sy*scaleY)/2-(point.y-b[1])*scaleY;
     }
     return x<0||x>960||y<0||y>540?null:{x:x/960,y:y/540};
   }

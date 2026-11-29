@@ -2,7 +2,7 @@
 (function (root) {
   'use strict';
   var source = typeof document !== 'undefined' && document.currentScript && document.currentScript.src;
-  var workerURL = source ? source.split(/[?#]/)[0].replace(/[^/]*$/, 'library-preview-worker.js?v=v2y') : 'library-preview-worker.js?v=v2y';
+  var workerURL = source ? source.split(/[?#]/)[0].replace(/[^/]*$/, 'library-preview-worker.js?v=v2z') : 'library-preview-worker.js?v=v2z';
   var generation = 0;
   // Progress lines shown while a file is prepared (cncI18n in the page; unchanged in Node tests).
   function tr(s) { var i = root.cncI18n; return i && typeof i.t === 'function' ? i.t(s) : s; }
@@ -360,13 +360,15 @@
     var ctx = canvas.getContext('2d');
     if (!ctx) throw new Error('Canvas indisponible');
     canvas.width = 960; canvas.height = 540;
-    var b, scale, ox, oy, zb = null, zmin = 0, depth = null;
+    var b, scale, scaleY, ox, oy, zb = null, zmin = 0, depth = null;
     return {
       setup: function (result) {
         if (!result.count) throw new Error('Aucun déplacement XY');
         b = result.bounds; var sx = b[2] - b[0], sy = b[3] - b[1];
-        scale = Math.min(880 / (sx || 1), 440 / (sy || 1));
-        ox = (960 - sx * scale) / 2; oy = (540 - sy * scale) / 2;
+        scale = Math.min(880 / (sx || 1), 440 / (sy || 1)); scaleY = scale;
+        // Unrolled view (axis A): mm across, degrees up, each stretched to fill the frame (tool-position.js).
+        if (result.rotary) { scale = 880 / (sx || 1); scaleY = 440 / (sy || 1); }
+        ox = (960 - sx * scale) / 2; oy = (540 - sy * scaleY) / 2;
         // Work below Z0 takes the colour of its depth (the deepest end of the segment).
         zb = Array.isArray(result.zBounds) ? result.zBounds : null; zmin = zb ? zb[0] : 0;
         depth = zmin < 0 && toolpath3d() ? toolpath3d().depthColor : null;
@@ -374,8 +376,8 @@
       },
       segment: function (x, y, xx, yy, motion, z) {
         ctx.strokeStyle = motion === 0 ? '#657c8f' : depth ? depth(z, zmin) : '#55d6ed';
-        ctx.beginPath(); ctx.moveTo(ox + (x - b[0]) * scale, 540 - oy - (y - b[1]) * scale);
-        ctx.lineTo(ox + (xx - b[0]) * scale, 540 - oy - (yy - b[1]) * scale); ctx.stroke();
+        ctx.beginPath(); ctx.moveTo(ox + (x - b[0]) * scale, 540 - oy - (y - b[1]) * scaleY);
+        ctx.lineTo(ox + (xx - b[0]) * scale, 540 - oy - (yy - b[1]) * scaleY); ctx.stroke();
       },
       // Depth legend in the bottom margin (only for a program that goes under Z0).
       finish: function () {

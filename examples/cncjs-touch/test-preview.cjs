@@ -150,6 +150,27 @@ const {scan, render} = require('./touch/library-preview.js');
     assert.equal('rotary' in flat.projection, false); assert.match(flat.note, /^Projection XY indicative — G1\/G2\/G3 cyan/); assert.doesNotMatch(flat.note, /déroulée|A0/);
     assert.deepEqual(flat.bounds, [0, 0, 20, 10]); assert.deepEqual(flat.zBounds, [-1, 5]); assert.deepEqual(flat.trail.slice(-3), [4, 20, 10]);
     assert.equal((await scan('G21 G90\nG2 X10 Y0 I5 J0 F100\nG0 Y5')).rotary, false);
+    // Scales: the unrolled view stretches X (mm) and A (degrees) apart to fill the 880 x 440 frame;
+    // the tool-position projection (trail) follows it. Without A, the same pixels as before.
+    const {project} = require('./touch/tool-position.js');
+    const pen = () => { const pts = []; return {pts, canvas: {getContext: () => ({fillRect(){}, beginPath(){}, moveTo(x, y){ pts.push([x, y]); }, lineTo(x, y){ pts.push([x, y]); }, stroke(){}}), toDataURL: () => 'data:image/png;base64,AAAA'}}; };
+    const extent = (pts) => [Math.min(...pts.map(p => p[0])), Math.min(...pts.map(p => p[1])), Math.max(...pts.map(p => p[0])), Math.max(...pts.map(p => p[1]))];
+    const near = (a, b, m) => assert.ok(a.length === b.length && a.every((v, i) => Math.abs(v - b[i]) < 1e-9), m + ': ' + JSON.stringify([a, b]));
+    let p = pen();
+    const wide = await render('G21 G90\nG1 X100 A360 F100\nG1 X0', p.canvas, () => false, () => {});
+    assert.deepEqual(wide.bounds, [0, 0, 100, 360]); assert.equal(wide.projection.rotary, 'A');
+    near(extent(p.pts), [40, 50, 920, 490], 'X 0 to 100 mm and A 0 to 360 degrees fill the frame (margins kept)');
+    const e = extent(p.pts); assert.ok(Math.abs((e[2] - e[0]) / (e[3] - e[1]) - 2) < 1e-9, 'aspect of the frame, not 100:360');
+    const at = (proj, x, y) => { const q = project(proj, {x, y}); return [q.x * 960, q.y * 540]; };
+    near(at(wide.projection, 0, 0), [40, 490], 'trail: start'); near(at(wide.projection, 100, 360), [920, 50], 'trail: X100 A360');
+    near(at(wide.projection, 50, 90), [480, 380], 'trail: X50 A90');
+    // A narrow A range (Vectric indexing of 0.918 degrees) fills the height too.
+    p = pen(); await render(vectric, p.canvas, () => false, () => {}); near(extent(p.pts), [40, 50, 920, 490], 'Vectric sample');
+    // Without A: the uniform scale, pixel for pixel (scale 22, offsets 150 and 50 for 30 x 20 mm).
+    p = pen();
+    const xy = await render('G21 G90\nG0 X10 Y10\nG1 X30 Y20 F200', p.canvas, () => false, () => {});
+    assert.deepEqual(p.pts, [[0 + 150, 490], [150 + 220, 490 - 220], [150 + 220, 490 - 220], [150 + 660, 490 - 440]]);
+    near(at(xy.projection, 10, 10), [370, 270], 'project without A'); near(at(xy.projection, 30, 20), [810, 50], 'project without A');
   }
   let count=0;
   const big = 'G90 G21\nG1 X1\n' + Array.from({length:120001},(_,i)=>'X'+(i%2 ? 1 : 2)).join('\n');

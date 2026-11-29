@@ -138,6 +138,7 @@ window.CNCTouchMessages = [
 ['déconnecté','disconnected','desconectado'],
 ['Veille suspendue : la broche tourne.','Screen saver suspended: the spindle is turning.','Salvapantallas suspendido: el husillo está girando.'],
 ['La broche tourne encore : arrêtez-la (M5) avant cette commande.','The spindle is still turning: stop it (M5) before this command.','El husillo sigue girando: deténgalo (M5) antes de este comando.'],
+['vue déroulée (axe A), étendue verticale en degrés.','unrolled view (axis A), vertical extent in degrees.','vista desarrollada (eje A), extensión vertical en grados.'],
 ['programme en déplacements relatifs (G91) depuis la position de l’outil.','program in relative moves (G91) from the tool position.','programa en movimientos relativos (G91) desde la posición de la herramienta.'],
 ['Rapports en pouces ($13=1) ou réglage $13 inconnu : le zéro Z avec plaque exige $13=0.','Reports in inches ($13=1) or $13 unknown: the plate Z zero needs $13=0.','Informes en pulgadas ($13=1) o $13 desconocido: el cero Z con placa requiere $13=0.'],
 ['Palpage échoué pendant la pause : l’état modal du programme est perdu. Arrêtez le travail, puis reprenez à une ligne.','Probe failed during the pause: the program’s modal state is lost. Stop the job, then resume from a line.','Palpado fallido durante la pausa: se perdió el estado modal del programa. Detenga el trabajo y reanude desde una línea.'],
