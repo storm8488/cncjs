@@ -208,11 +208,18 @@ export const analyzeRotaryProgram = (source) => {
   return { refusals, program };
 };
 
+// Refusals travel in every state snapshot: a file refused on each of its lines must not
+// fill the event stream (a 200 000-line program gave 1578 refusals, 330 kB per snapshot).
+const MAX_REFUSALS = 20;
+const bounded = (refusals) => (refusals.length > MAX_REFUSALS
+  ? { rotaryRefusals: refusals.slice(0, MAX_REFUSALS), rotaryRefusalCount: refusals.length }
+  : { rotaryRefusals: refusals });
+
 export const checkRotaryProgram = (analysis, machine) => {
   const refusals = analysis.refusals.slice();
   const p = analysis.program;
   if (!p) {
-    return refusals.length ? { rotaryRefusals: refusals } : {};
+    return refusals.length ? bounded(refusals) : {};
   }
   const a = machine.axisA || {};
   const settings = a.settings || machine.settings || {};
@@ -267,5 +274,5 @@ yMin: p.yMin,
 yMax: p.yMax,
     firstTurns: distance > 360 ? distance / 360 : null
   };
-  return { rotaryRefusals: refusals, rotaryProgram };
+  return { ...bounded(refusals), rotaryProgram };
 };
