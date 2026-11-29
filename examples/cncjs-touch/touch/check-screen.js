@@ -88,7 +88,7 @@
     var m=machine(),preview=$('library-image').cncPreview,check=fileCheck;
     if(preview&&(!selected||preview.file!==selected.file))preview=null;
     var axes=check&&check.axes,x=axes&&axes.X,y=axes&&axes.Y,b=preview&&preview.projection&&preview.projection.bounds;
-    var width=x&&typeof x.min==='number'&&typeof x.max==='number'?x.max-x.min:b&&b[2]-b[0],height=y&&typeof y.min==='number'&&typeof y.max==='number'?y.max-y.min:b&&b[3]-b[1];
+    var width=x&&typeof x.min==='number'&&typeof x.max==='number'?x.max-x.min:b&&b[2]-b[0],height=y&&typeof y.min==='number'&&typeof y.max==='number'?y.max-y.min:b&&!preview.projection.rotary&&b[3]-b[1];
     text('files-extent',selected&&isFinite(width)&&isFinite(height)?view.fmt(width)+' × '+view.fmt(height)+' mm':'—');
     var z=check&&check.zMin;if(typeof z!=='number'&&preview&&preview.zBounds)z=preview.zBounds[0];
     text('files-depth',!selected||typeof z!=='number'?'—':z>=0?t('Ne descend pas sous le zéro'):view.fmt(-z)+' mm');

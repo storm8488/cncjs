@@ -136,6 +136,8 @@
       if(!w||w.x===undefined||w.y===undefined){noMarker(t('Position outil inconnue.'));return;}
       point={x:typeof w.x==='string'&&w.x.trim()!==''?Number(w.x):w.x,y:typeof w.y==='string'&&w.y.trim()!==''?Number(w.y):w.y,z:typeof w.z==='string'&&w.z.trim()!==''?Number(w.z):w.z};
     }
+    // An unrolled view (axis A) has A, not Y, upwards: the reported Y would be misplaced.
+    if(projection.rotary){noMarker(t('Position outil : vue déroulée (axe A), point non placé.'));return;}
     var pixel=project(projection,point);
     if(!pixel){noMarker(t('Position outil hors aperçu ou projection invalide.'));return;}
     var left=(box.left+(box.width-width)/2)+'px',top=(box.top+(box.height-height)/2)+'px',move='translate('+(pixel.x*width)+'px,'+(pixel.y*height)+'px) translate(-50%,-50%)';

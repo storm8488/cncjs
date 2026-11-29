@@ -139,7 +139,7 @@
     result.identity = id; result.declarations = declared(input.declarations, id);
     var p = meta.projection, op = m.operator || {}, co = m.coordinates || {}, mp = co.mpos || {}, wp = co.wpos || {};
     if (phase(m) !== 'idle' || m.activeState !== 'Idle' || num(m.statusAgeMs) === null || m.statusAgeMs < 0 || m.statusAgeMs > 2500 ||
-        op.reportUnits !== 'mm' || op.wcs !== 'G54' || !p || p.units !== 'mm' || p.relativeStart ||
+        op.reportUnits !== 'mm' || op.wcs !== 'G54' || !p || p.units !== 'mm' || p.relativeStart || p.rotary ||
         (p.programWcs && p.programWcs !== op.wcs)) return result;
     if (num(mp.x) === null || num(mp.y) === null || num(wp.x) === null || num(wp.y) === null) return result;
     var z = num(mp.z) !== null && num(wp.z) !== null ? num(mp.z) - num(wp.z) : null;
@@ -358,7 +358,8 @@
         r.current = { tone: 'neutral', text: t('Origine actuelle : ') + t(unknownSource) };
       }
       var op = m.operator || {}, projection = s.meta.projection || {};
-      if (op.reportUnits !== 'mm' || op.wcs !== 'G54' || projection.relativeStart ||
+      // A rotary program (axis A) is drawn unrolled, A in degrees: its outline is not a box on the machine.
+      if (op.reportUnits !== 'mm' || op.wcs !== 'G54' || projection.relativeStart || projection.rotary ||
           (projection.programWcs && projection.programWcs !== op.wcs)) r.overlays = [];
       r.allOverlays = compareOverlays(r.overlays, true);
       r.overlays = compareOverlays(r.overlays);

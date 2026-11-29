@@ -32,7 +32,7 @@
     uiLocale.html('<p id="library-dimensions-status" role="status">Sélectionnez un fichier dans la bibliothèque.</p>') +
     uiLocale.html('<table id="library-dimensions-table" class="ks-dimensions-table" hidden><thead><tr><th scope="col">Axe</th><th scope="col">Minimum</th><th scope="col">Maximum</th><th scope="col">Étendue</th></tr></thead>') +
     uiLocale.html('<tbody><tr><th scope="row">X</th><td id="library-dimensions-xmin"></td><td id="library-dimensions-xmax"></td><td id="library-dimensions-width"></td></tr>') +
-    uiLocale.html('<tr><th scope="row">Y</th><td id="library-dimensions-ymin"></td><td id="library-dimensions-ymax"></td><td id="library-dimensions-height"></td></tr>') +
+    uiLocale.html('<tr><th scope="row" id="library-dimensions-ylabel">Y</th><td id="library-dimensions-ymin"></td><td id="library-dimensions-ymax"></td><td id="library-dimensions-height"></td></tr>') +
     uiLocale.html('<tr id="library-dimensions-zrow" hidden><th scope="row">Z</th><td id="library-dimensions-zmin"></td><td id="library-dimensions-zmax"></td><td id="library-dimensions-depth"></td></tr></tbody></table>') +
     uiLocale.html('<p>Trajets rapides G0 inclus. Départ supposé X0 Y0 Z0. Projection approximative : ce ne sont pas les dimensions de la pièce. Z minimum = passe la plus profonde, sous Z0 si négatif.</p></div>') +
     uiLocale.html('<div id="library-project" class="library-project"></div>') +
@@ -141,7 +141,8 @@
     if (v.state === 'unverified') return uiLocale.t('Aperçu non vérifié par le serveur : régénérez-le depuis le PC.');
     return uiLocale.t('Aperçu périmé : régénérez-le depuis le PC.');
   }
-  function dimensions(bounds, message, zBounds, note) {
+  // rotary: a program turning A, drawn unrolled (library-preview.js): the second row is A, in degrees.
+  function dimensions(bounds, message, zBounds, note, rotary) {
     var fields = ['xmin', 'ymin', 'xmax', 'ymax', 'width', 'height'];
     var valid = Array.isArray(bounds) && bounds.length === 4 && bounds.every(function (n) { return typeof n === 'number' && isFinite(n); }) &&
       bounds[2] >= bounds[0] && bounds[3] >= bounds[1] && isFinite(bounds[2] - bounds[0]) && isFinite(bounds[3] - bounds[1]);
@@ -149,10 +150,11 @@
     var depth = valid && Array.isArray(zBounds) && zBounds.length === 2 && zBounds.every(function (n) { return typeof n === 'number' && isFinite(n); }) && zBounds[1] >= zBounds[0];
     property($('library-dimensions-table'), 'hidden', !valid);
     property($('library-dimensions-zrow'), 'hidden', !depth);
-    setText('library-dimensions-status', valid ? note || uiLocale.t('D’après l’aperçu enregistré · en millimètres') : message || uiLocale.t('Dimensions indisponibles. Régénérez l’aperçu depuis le PC via « Détails de l’aperçu ».'));
+    setText('library-dimensions-status', valid ? note || uiLocale.t(rotary ? 'Vue déroulée (axe A) · X et Z en millimètres, A en degrés' : 'D’après l’aperçu enregistré · en millimètres') : message || uiLocale.t('Dimensions indisponibles. Régénérez l’aperçu depuis le PC via « Détails de l’aperçu ».'));
     var values = valid ? bounds.concat([bounds[2] - bounds[0], bounds[3] - bounds[1]]) : [];
     function mm(value) { return (Math.abs(value) < 0.005 ? 0 : value).toLocaleString(window.cncI18n?window.cncI18n.locale:'fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 }); }
-    fields.forEach(function (field, i) { setText('library-dimensions-' + field, valid ? mm(values[i]) : '—'); });
+    setText('library-dimensions-ylabel', rotary ? 'A' : 'Y');
+    fields.forEach(function (field, i) { setText('library-dimensions-' + field, valid ? mm(values[i]) + (rotary && (i === 1 || i === 3 || i === 5) ? ' °' : '') : '—'); });
     setText('library-dimensions-zmin', depth ? mm(zBounds[0]) : '—');
     setText('library-dimensions-zmax', depth ? mm(zBounds[1]) : '—');
     setText('library-dimensions-depth', depth ? mm(zBounds[1] - zBounds[0]) : '—');
@@ -364,9 +366,9 @@
       // The server's verdict on the sidecar: a stale preview (program replaced under the same
       // name, older sidecar without fingerprint) shows a notice instead of the old image.
       var v = verdict(response, meta), usable = v.state !== 'stale', note = v.state === 'unverified' ? previewNotice(v) : '';
-      v2Selected({ file: f.name, name: meta.originalName, mtime: f.mtime, bounds: usable && meta.preview ? meta.preview.bounds : null, zBounds: usable && meta.preview ? meta.preview.zBounds : null,
+      v2Selected({ file: f.name, name: meta.originalName, mtime: f.mtime, bounds: usable && meta.preview ? meta.preview.bounds : null, zBounds: usable && meta.preview ? meta.preview.zBounds : null, rotary: !!(meta.preview && meta.preview.projection && meta.preview.projection.rotary),
         fingerprint: typeof meta.fingerprint === 'string' ? meta.fingerprint : '', verdict: v.state });
-      dimensions(usable && meta.preview && meta.preview.bounds, usable ? null : previewNotice(v), usable && meta.preview && meta.preview.zBounds, note);
+      dimensions(usable && meta.preview && meta.preview.bounds, usable ? null : previewNotice(v), usable && meta.preview && meta.preview.zBounds, note, !!(meta.preview && meta.preview.projection && meta.preview.projection.rotary));
       var image = usable && meta.preview && meta.preview.image;
       if (!usable) { detailLoading = false; $('library-image-status').textContent = previewNotice(v); }
       else if (typeof image === 'string' && image.length <= 2500000 && /^data:image\/png;base64,[A-Za-z0-9+/=]+$/.test(image)) {
@@ -545,9 +547,9 @@
       cancelRequest('detail'); requestId++; detailLoading = false; selectedRow();
       $('library-name').textContent = file.name; $('library-dimensions-file').textContent = file.name;
       $('library-meta').textContent = size(file.size) + ' · ' + new Date().toLocaleString(window.cncI18n?window.cncI18n.locale:'fr-FR');
-      dimensions(meta.preview && meta.preview.bounds, null, meta.preview && meta.preview.zBounds);
+      dimensions(meta.preview && meta.preview.bounds, null, meta.preview && meta.preview.zBounds, '', !!(meta.preview && meta.preview.projection && meta.preview.projection.rotary));
       // Just written: the server has not checked this sidecar against the file yet, so its fingerprint stays unverified.
-      v2Selected({ file: stored, name: file.name, mtime: new Date().toISOString(), bounds: meta.preview && meta.preview.bounds, zBounds: meta.preview && meta.preview.zBounds, fingerprint: meta.fingerprint || '', verdict: 'unverified' });
+      v2Selected({ file: stored, name: file.name, mtime: new Date().toISOString(), rotary: !!(meta.preview && meta.preview.projection && meta.preview.projection.rotary), bounds: meta.preview && meta.preview.bounds, zBounds: meta.preview && meta.preview.zBounds, fingerprint: meta.fingerprint || '', verdict: 'unverified' });
       var uploadedImage = meta.preview && meta.preview.image;
       $('library-image').onload = $('library-image').onerror = null;
       if (typeof uploadedImage === 'string' && uploadedImage) { describe(stored, meta.preview, meta.fingerprint); $('library-image').src = uploadedImage; $('library-image').hidden = false; $('library-image-status').hidden = true; }
@@ -729,12 +731,14 @@
     if (!v2k.frame) v2k.frame = window.requestAnimationFrame(v2FilesRender);
   }
   function v2Selected(info) { v2k.sel = info; v2FilesSchedule(); }
-  function v2Dims(bounds, zBounds) {
+  // rotary: an unrolled view (axis A), whose second extent is in degrees.
+  function v2Dims(bounds, zBounds, rotary) {
     var b = bounds, z = zBounds;
     if (!Array.isArray(b) || b.length !== 4 || !b.every(function (n) { return typeof n === 'number' && isFinite(n); }) || b[2] < b[0] || b[3] < b[1]) return '—';
     var f = function (n) { return (Math.abs(n) < 0.05 ? 0 : n).toLocaleString(uiLocale.locale || 'fr-FR', { maximumFractionDigits: 1 }); };
     var parts = [f(b[2] - b[0]), f(b[3] - b[1])];
     if (Array.isArray(z) && z.length === 2 && z.every(function (n) { return typeof n === 'number' && isFinite(n); }) && z[1] >= z[0]) parts.push(f(z[1] - z[0]));
+    if (rotary) return parts[0] + ' mm × ' + parts[1] + ' °' + (parts.length > 2 ? ' × ' + parts[2] + ' mm' : '');
     return parts.join(' × ') + ' mm';
   }
   // The sheet's values only for the program shown: same file AND the sheet read for the same bytes as
@@ -812,7 +816,7 @@
     // Selection: the detail already read (name, version, extents, fingerprint verdict of its preview).
     put(n.selName, sel ? sel.name : tv2('Aucune sélection'));
     put(n.cells['version-sel'], sel ? new Date(sel.mtime).toLocaleString(uiLocale.locale || 'fr-FR') : '—');
-    put(n.cells['dims-sel'], sel ? v2Dims(sel.bounds, sel.zBounds) : '—');
+    put(n.cells['dims-sel'], sel ? v2Dims(sel.bounds, sel.zBounds, sel.rotary) : '—');
     put(n.cells['tool-sel'], sel ? v2Declared(sel.file, sel.verdict === 'ok' ? sel.fingerprint : '') : '—');
     put(n.cells['print-sel'], !sel ? '—' : sel.verdict === 'ok' && sel.fingerprint ? tv2('valide') : sel.verdict === 'stale' ? tv2('périmée') : tv2('inconnue'));
     // Loaded: its report only; an unavailable state is « unknown », never « nothing loaded ».
@@ -825,7 +829,7 @@
     var shown = document.getElementById('home-job-image'), pv = shown && shown.cncPreview;
     var loadedPreview = loaded && pv && pv.file === m.name && pv.fingerprint && pv.fingerprint === m.fingerprint ? pv : null;
     put(n.cells['version-load'], loaded ? (m.revision !== undefined && m.revision !== null ? tv2('révision') + ' ' + m.revision : '—') : '—');
-    put(n.cells['dims-load'], match === 'same' ? v2Dims(sel.bounds, sel.zBounds) : loadedPreview && loadedPreview.projection ? v2Dims(loadedPreview.projection.bounds, loadedPreview.zBounds) : '—');
+    put(n.cells['dims-load'], match === 'same' ? v2Dims(sel.bounds, sel.zBounds, sel.rotary) : loadedPreview && loadedPreview.projection ? v2Dims(loadedPreview.projection.bounds, loadedPreview.zBounds, loadedPreview.projection.rotary) : '—');
     put(n.cells['tool-load'], match === 'same' ? v2Declared(m.name, m.fingerprint) : loaded ? tv2('inconnus') : '—');
     put(n.cells['print-load'], loaded ? (m.fingerprint ? tv2('connue') : tv2('inconnue')) : '—');
     var text = !fresh ? tv2('Programme chargé inconnu : état machine indisponible.') : !loaded ? tv2('Rien n’est chargé dans la machine.') : !sel ? '' :

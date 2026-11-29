@@ -2,7 +2,7 @@
 (function (root) {
   'use strict';
   var source = typeof document !== 'undefined' && document.currentScript && document.currentScript.src;
-  var workerURL = source ? source.split(/[?#]/)[0].replace(/[^/]*$/, 'library-preview-worker.js?v=v2x') : 'library-preview-worker.js?v=v2x';
+  var workerURL = source ? source.split(/[?#]/)[0].replace(/[^/]*$/, 'library-preview-worker.js?v=v2y') : 'library-preview-worker.js?v=v2y';
   var generation = 0;
   // Progress lines shown while a file is prepared (cncI18n in the page; unchanged in Node tests).
   function tr(s) { var i = root.cncI18n; return i && typeof i.t === 'function' ? i.t(s) : s; }
@@ -18,6 +18,10 @@
   function scan(text, segment, cancelled, progress, yieldAfterLine, move) {
     return new Promise(function (resolve, reject) {
       var offset = 0, line = 0, x = 0, y = 0, z = 0, absolute = true;
+      // Rotary axis A (degrees, rotary: an A word was seen): an unrolled view, X across and A
+      // (in place of Y) up, Z as depth; the stock radius is unknown, so nothing is wrapped. Such a
+      // program has no Y move nor arc (yUsed), so before its first A word Y = A = 0 in both views.
+      var a = 0, knownA = false, lostA = false, cutA = 0, rotary = false, yUsed = false;
       // A relative (G91) move on an axis whose absolute position was never given starts
       // from wherever the tool is: the drawing still starts at 0, but its placement is unknown.
       var knownX = false, knownY = false, knownZ = false, relativeStart = false, relativeZ = false;
@@ -35,7 +39,7 @@
       // trailZ. The line count follows the CNCjs sender (non-empty lines), so a
       // job's acknowledged line count maps onto the trail at run time.
       var trail = [], trailZ = [], sentLines = 0, nextSample = 0, sampleStep = Math.max(1, Math.floor(text.length / 1000));
-      function sample() { trail.push(sentLines, Math.round(x * 1000) / 1000, Math.round(y * 1000) / 1000); trailZ.push(Math.round(z * 1000) / 1000); }
+      function sample() { trail.push(sentLines, Math.round(x * 1000) / 1000, Math.round((rotary ? a : y) * 1000) / 1000); trailZ.push(Math.round(z * 1000) / 1000); }
       sample(); // the trail starts at the assumed origin, before any line
       function add(ax, ay, az, bx, by, bz, mode) {
         if (ax === bx && ay === by) {
@@ -92,16 +96,16 @@
       }
       // Per-line word state, reset by resetLine(). Kept outside read() so the
       // fast tokenizer and the regex fallback share one word() implementation.
-      var nx, ny, nz, axis, seenX, seenY, seenZ, seenI, seenJ, seenR, hasI, hasJ, iWord, jWord, radiusWord, finish, dwell, seenP;
+      var nx, ny, nz, na, seenA, axis, seenX, seenY, seenZ, seenI, seenJ, seenR, hasI, hasJ, iWord, jWord, radiusWord, finish, dwell, seenP;
       var groupMotion, groupDistance, groupArc, groupUnits, groupWcs, nextWcs, home, seenO;
       function resetLine() {
-        nx = null; ny = null; nz = null; axis = false; finish = false; radiusWord = null; dwell = false; seenP = false;
+        nx = null; ny = null; nz = null; na = null; seenA = false; axis = false; finish = false; radiusWord = null; dwell = false; seenP = false;
         seenX = seenY = seenZ = seenI = seenJ = seenR = hasI = hasJ = false; iWord = jWord = 0;
         groupMotion = groupDistance = groupArc = groupUnits = groupWcs = false; nextWcs = null; home = null; seenO = false;
       }
-      function lose(onX, onY, onZ) {
-        if (!lostX && !lostY && !lostZ) { cutX = x; cutY = y; cutZ = z; }
-        lostX = lostX || onX; lostY = lostY || onY; lostZ = lostZ || onZ;
+      function lose(onX, onY, onZ, onA) {
+        if (!lostX && !lostY && !lostZ && !lostA) { cutX = x; cutY = y; cutZ = z; cutA = a; }
+        lostX = lostX || onX; lostY = lostY || onY; lostZ = lostZ || onZ; lostA = lostA || onA;
       }
       function note(text) { if (notes.length < 6) notes.push(text); }
       function word(letter, v) {
@@ -123,6 +127,7 @@
         } else if (letter === 'X') { if (seenX) throw new Error('axe répété'); seenX = true; axis = true; nx = v; }
         else if (letter === 'Y') { if (seenY) throw new Error('axe répété'); seenY = true; axis = true; ny = v; }
         else if (letter === 'Z') { if (seenZ) throw new Error('axe répété'); seenZ = true; axis = true; nz = v; }
+        else if (letter === 'A') { if (seenA) throw new Error('axe répété'); seenA = true; axis = true; na = v; rotary = true; }
         else if (letter === 'I') { if (seenI) throw new Error('paramètre d’arc répété'); seenI = true; hasI = true; iWord = v; }
         else if (letter === 'J') { if (seenJ) throw new Error('paramètre d’arc répété'); seenJ = true; hasJ = true; jWord = v; }
         else if (letter === 'R') { if (seenR) throw new Error('paramètre d’arc répété'); seenR = true; radiusWord = v; }
@@ -209,7 +214,8 @@
           // The intermediate point is a rapid in the current mode (G28 G91 Z0: none), then the named
           // axes (all of them without axis words) go to a machine position the preview does not know.
           if (axis) go(0);
-          lose(!axis || nx !== null, !axis || ny !== null, !axis || nz !== null); moved = true;
+          // A program that turns A loses it too when all axes return (no axis word).
+          lose(!axis || nx !== null, !axis || ny !== null, !axis || nz !== null, !axis && rotary || na !== null); moved = true;
           if (!returnNoted) { returnNoted = true; note('Retour G' + home + ' (ligne ' + line + ') : position inconnue de l’aperçu, tracé coupé jusqu’à ce que X, Y et Z soient redonnés en absolu.'); }
         } else if (axis || hasArc) {
           if (motion === null) throw new Error('mode G0/G1 non défini');
@@ -221,22 +227,28 @@
         var xx = nx === null ? x : nx * unit + (absolute ? 0 : x);
         var yy = ny === null ? y : ny * unit + (absolute ? 0 : y);
         var zz = nz === null ? z : nz * unit + (absolute ? 0 : z);
+        // Degrees whatever G20/G21.
+        var aa = na === null ? a : na + (absolute ? 0 : a);
         if (nx !== null) { if (absolute) knownX = true; else if (!knownX) relativeStart = true; }
         if (ny !== null) { if (absolute) knownY = true; else if (!knownY) relativeStart = true; }
         // Depths of a program that moves Z relatively before any absolute Z are relative to its start.
         if (nz !== null) { if (absolute) knownZ = true; else if (!knownZ) relativeZ = true; }
-        if (!isFinite(xx) || !isFinite(yy) || !isFinite(zz) || Math.abs(xx) > 1e9 || Math.abs(yy) > 1e9 || Math.abs(zz) > 1e9) throw new Error('coordonnées hors plage');
-        var lost = lostX || lostY || lostZ;
+        if (na !== null) { if (absolute) knownA = true; else if (!knownA) relativeStart = true; }
+        if (!isFinite(xx) || !isFinite(yy) || !isFinite(zz) || Math.abs(xx) > 1e9 || Math.abs(yy) > 1e9 || Math.abs(zz) > 1e9 || !isFinite(aa) || Math.abs(aa) > 1e9) throw new Error('coordonnées hors plage');
+        if (yy !== 0 || mode === 2 || mode === 3) yUsed = true;
+        if (rotary && yUsed) throw new Error('Y ou arc G2/G3 avec l’axe A : la vue déroulée ne les montre pas');
+        var lost = lostX || lostY || lostZ || lostA;
         if (lost) {
-          if (!absolute && (lostX && nx || lostY && ny || lostZ && nz)) throw new Error('déplacement relatif depuis une position inconnue après G28/G30');
+          if (!absolute && (lostX && nx || lostY && ny || lostZ && nz || lostA && na)) throw new Error('déplacement relatif depuis une position inconnue après G28/G30');
           if (mode === 2 || mode === 3) throw new Error('arc depuis une position inconnue après G28/G30');
-          if (absolute) { if (nx !== null) lostX = false; if (ny !== null) lostY = false; if (nz !== null) lostZ = false; }
+          if (absolute) { if (nx !== null) lostX = false; if (ny !== null) lostY = false; if (nz !== null) lostZ = false; if (na !== null) lostA = false; }
           // Known again: the 3D path rejoins from the last known point with a rapid (the real
           // path through the stored position is unknown); the XY drawing stays cut.
-          if (!lostX && !lostY && !lostZ && move && zmin <= zmax) move(cutX, cutY, cutZ, xx, yy, zz, 0, sentLines + 1);
+          if (!lostX && !lostY && !lostZ && !lostA && move && zmin <= zmax) move(cutX, rotary ? cutA : cutY, cutZ, xx, rotary ? aa : yy, zz, 0, sentLines + 1);
         } else if (mode === 2 || mode === 3) arc(xx, yy, zz, hasI, iWord, hasJ, jWord, radiusWord);
+        else if (rotary) add(x, a, z, xx, aa, zz, mode);
         else add(x, y, z, xx, yy, zz, mode);
-        x = xx; y = yy; z = zz; moved = true;
+        x = xx; y = yy; z = zz; a = aa; moved = true;
       }
       // Line ends are located with indexOf; each separator position is cached
       // so a file without one of them is not rescanned on every line.
@@ -272,7 +284,7 @@
           if (comment) throw new Error('commentaire non fermé');
           sample();
           resolve({ count: count, bounds: bounds, trail: trail, trailZ: trailZ, lines: sentLines, relativeStart: relativeStart,
-            zBounds: zmin <= zmax ? [zmin, zmax] : null, relativeZ: relativeZ, wcs: wcs, returns: returnNoted, notes: notes });
+            zBounds: zmin <= zmax ? [zmin, zmax] : null, relativeZ: relativeZ, wcs: wcs, returns: returnNoted, notes: notes, rotary: rotary });
         } catch (error) { reject(new Error('Ligne ' + line + ' : ' + error.message)); }
       }
       setTimeout(batch, 0);
@@ -404,10 +416,13 @@
           projection: {version:1,width:960,height:540,bounds:result.bounds,units:'mm',wcs:result.wcs||'G54',
             programWcs:result.wcs||null,returns:!!result.returns,relativeStart:!!result.relativeStart},
           trail: result.trail, lines: result.lines };
+        // rotary: an unrolled view, bounds[1] and bounds[3] (and the trail's second value) are A in degrees.
+        if (result.rotary) value.projection.rotary = 'A';
         // The 3D views place the tool in G54 (toolpath-3d.js): none for another work offset.
         var frameG54 = !result.wcs || result.wcs === 'G54', notes = Array.isArray(result.notes) ? result.notes.slice() : [];
         if (!frameG54) notes.unshift('Tracé en coordonnées de travail ' + result.wcs + ', le repère choisi par le programme.');
         if (path3d && !frameG54) { path3d = null; notes.push('Vues 3D non produites hors du repère G54.'); }
+        if (result.rotary) { path3d = null; notes.unshift('Départ supposé A0. Rayon du brut inconnu : pas de vue 3D ni d’enroulement.'); }
         // Depth (version 2 of the preview): Z extent, the Z of each trail sample and the
         // simplified 3D path. Older readers ignore these fields.
         if (Array.isArray(result.zBounds)) value.zBounds = result.zBounds;
@@ -418,7 +433,7 @@
         if (estimate) value.estimate = estimate;
         if (laser) value.laser = laser;
         var deep = !!(value.zBounds && value.zBounds[0] < 0);
-        value.note = 'Projection XY indicative — G1/G2/G3 ' + (deep ? 'cyan au-dessus de Z0, du violet (peu profond) au rouge (le plus profond) sous Z0' : 'bleu') + ', G0 gris. Arcs interpolés à 0,02 mm. Départ supposé X0 Y0' + (result.relativeZ ? ', Z relatif au point de départ' : ' Z0') + ', mm, absolu et centres I/J relatifs. Puissance laser non simulée.' + (notes.length ? ' ' + notes.join(' ') : '') +
+        value.note = (result.rotary ? 'Vue déroulée (axe A) : X en mm à l’horizontale, A en degrés à la verticale. Tracé indicatif — G1/G2/G3 ' : 'Projection XY indicative — G1/G2/G3 ') + (deep ? 'cyan au-dessus de Z0, du violet (peu profond) au rouge (le plus profond) sous Z0' : 'bleu') + ', G0 gris. Arcs interpolés à 0,02 mm. Départ supposé X0 Y0' + (result.relativeZ ? ', Z relatif au point de départ' : ' Z0') + ', mm, absolu et centres I/J relatifs. Puissance laser non simulée.' + (notes.length ? ' ' + notes.join(' ') : '') +
             (fallback ? ' Calcul local de secours : réactivité à vérifier sur cet appareil.' : '') +
             (synchronous ? ' Encodage PNG synchrone de secours.' : '');
         finish(null, value);
@@ -599,6 +614,14 @@
       'Retorno G$1 (línea $2): posición desconocida para la vista previa, trazado cortado hasta que X, Y y Z se vuelvan a dar en absoluto.'],
     [/Tracé en coordonnées de travail (G5[4-9](?:\.\d)?), le repère choisi par le programme\./g,
       'Drawn in work coordinates $1, the offset chosen by the program.', 'Trazado en coordenadas de trabajo $1, el sistema elegido por el programa.'],
+    [/Vue déroulée \(axe A\) : X en mm à l’horizontale, A en degrés à la verticale\./g,
+      'Unrolled view (axis A): X in mm across, A in degrees up.', 'Vista desarrollada (eje A): X en mm en horizontal, A en grados en vertical.'],
+    [/Tracé indicatif — G1\/G2\/G3 cyan au-dessus de Z0, du violet \(peu profond\) au rouge \(le plus profond\) sous Z0, G0 gris\./g,
+      'Indicative drawing — G1/G2/G3 cyan above Z0, from purple (shallow) to red (deepest) below Z0, G0 grey.',
+      'Trazado indicativo — G1/G2/G3 cian por encima de Z0, del violeta (poco profundo) al rojo (más profundo) bajo Z0, G0 gris.'],
+    [/Tracé indicatif — G1\/G2\/G3 bleu, G0 gris\./g, 'Indicative drawing — G1/G2/G3 blue, G0 grey.', 'Trazado indicativo — G1/G2/G3 azul, G0 gris.'],
+    [/Départ supposé A0\. Rayon du brut inconnu : pas de vue 3D ni d’enroulement\./g,
+      'Start assumed at A0. Stock radius unknown: no 3D view and no wrapping.', 'Inicio supuesto en A0. Radio del bruto desconocido: sin vista 3D ni enrollado.'],
     [/Vues 3D non produites hors du repère G54\./g, '3D views not produced outside the G54 offset.', 'Vistas 3D no generadas fuera del sistema G54.'],
     [/Calcul local de secours : réactivité à vérifier sur cet appareil\./g, 'Local fallback computation: check responsiveness on this device.', 'Cálculo local de respaldo: compruebe la fluidez en este dispositivo.'],
     [/Encodage PNG synchrone de secours\./g, 'Fallback synchronous PNG encoding.', 'Codificación PNG síncrona de respaldo.'],
@@ -613,6 +636,7 @@
     [/arc sans X ni Y \(refusé par Grbl, erreur 26\)/g, 'arc without X or Y (refused by Grbl, error 26)', 'arco sin X ni Y (rechazado por Grbl, error 26)'],
     [/^G(\d+(?:\.\d+)?) non pris en charge par cet aperçu/, 'G$1 not supported by this preview', 'G$1 no admitido por esta vista previa'],
     [/^M(\d+(?:\.\d+)?) non pris en charge par cet aperçu/, 'M$1 not supported by this preview', 'M$1 no admitido por esta vista previa'],
+    [/^Y ou arc G2\/G3 avec l’axe A : la vue déroulée ne les montre pas/, 'Y or G2/G3 arc with axis A: the unrolled view does not show them', 'Y o arco G2/G3 con el eje A: la vista desarrollada no los muestra'],
     [/^mot ([A-Z]) non pris en charge/, 'word $1 not supported', 'palabra $1 no admitida'],
     [/^modes G contradictoires$/, 'contradictory G modes', 'modos G contradictorios'],
     [/^axe répété$/, 'repeated axis', 'eje repetido'],
