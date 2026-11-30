@@ -5,7 +5,6 @@ import {
   ensureString,
 } from 'ensure-type';
 import fsp from 'fs/promises';
-import * as gcodeParser from 'gcode-parser';
 import _ from 'lodash';
 import * as autolevel from '../../lib/autolevel';
 import EventTrigger from '../../lib/EventTrigger';
@@ -23,6 +22,7 @@ import evaluateAssignmentExpression from '../../lib/evaluate-assignment-expressi
 import x from '../../lib/json-stringify';
 import logger from '../../lib/logger';
 import translateExpression from '../../lib/translate-expression';
+import { parseGrblSentLine } from '../../lib/grbl-sent-line';
 import config from '../../services/configstore';
 import monitor from '../../services/monitor';
 import taskRunner from '../../services/taskrunner';
@@ -167,6 +167,30 @@ class GrblController {
     // Workflow
     workflow = null;
 
+    // Synchronous guards at the actual serial boundary, including queued lines.
+    // The owner removes its own guard when its controller record is disposed.
+    writeGuards = new Set();
+
+    addWriteGuard(guard) {
+      this.writeGuards.add(guard);
+    }
+
+    removeWriteGuard(guard) {
+      this.writeGuards.delete(guard);
+    }
+
+    allowsWrite(data, command) {
+      return Array.from(this.writeGuards).every((guard) => guard(data, command) !== false);
+    }
+
+    writeToSerial(data) {
+      if (!this.allowsWrite(data)) {
+        return false;
+      }
+      this.connection.write(data);
+      return true;
+    }
+
     constructor(engine, options) {
       if (!engine) {
         throw new Error('engine must be specified');
@@ -271,10 +295,7 @@ class GrblController {
           // Example: `G0 X[posx - 8] Y[ymax]` is converted to `G0 X2 Y50`
           line = translateExpression(line, context);
 
-          const { line: strippedLine, words } = gcodeParser.parseLine(line, {
-            flatten: true,
-            lineMode: 'stripped',
-          });
+          const { line: strippedLine, words } = parseGrblSentLine(line);
           line = strippedLine;
 
           // M0 Program Pause
@@ -356,7 +377,7 @@ class GrblController {
           source: WRITE_SOURCE_FEEDER
         });
 
-        this.connection.write(line + '\n');
+        this.writeToSerial(line + '\n');
         log.silly(`> ${line}`);
       });
       this.feeder.on('hold', noop);
@@ -407,10 +428,7 @@ class GrblController {
           // Example: `G0 X[posx - 8] Y[ymax]` is converted to `G0 X2 Y50`
           line = translateExpression(line, context);
 
-          const { line: strippedLine, words } = gcodeParser.parseLine(line, {
-            flatten: true,
-            lineMode: 'stripped',
-          });
+          const { line: strippedLine, words } = parseGrblSentLine(line);
           line = strippedLine;
 
           // M0 Program Pause
@@ -491,7 +509,13 @@ class GrblController {
           return;
         }
 
-        this.connection.write(line + '\n');
+        if (this.writeToSerial(line + '\n') === false) {
+          // A guard may already have stopped/rewound the workflow inside the write.
+          // EventEmitter ignores listener return values: also abort the active loop.
+          this.workflow.stop();
+          this.sender.abort();
+          return;
+        }
         log.silly(`> ${line}`);
       });
       this.sender.on('hold', noop);
@@ -860,7 +884,7 @@ class GrblController {
       // Restrict the function to execute once within the specified time interval, occurring only on the trailing edge of the timeout.
       const queryActivity = _.throttle(() => {
         if (this.isOpen()) {
-          this.connection.write('?');
+          this.writeToSerial('?');
         }
       }, 2000, {
         // For grbl-Mega, it is essential to allow a specific delay before querying the status report to avoid blocking the connection.
@@ -898,7 +922,7 @@ class GrblController {
         if (this.isOpen()) {
           this.actionMask.queryStatusReport = true;
           this.actionTime.queryStatusReport = now;
-          this.connection.write('?');
+          this.writeToSerial('?');
         }
       };
 
@@ -937,7 +961,7 @@ class GrblController {
           this.actionMask.queryParserState.state = true;
           this.actionMask.queryParserState.reply = false;
           this.actionTime.queryParserState = now;
-          this.connection.write('$G\n');
+          this.writeToSerial('$G\n');
         }
       }, 500);
 
@@ -1405,7 +1429,15 @@ class GrblController {
           this.command('gcode:start');
         },
         'gcode:start': () => {
+          if (!this.allowsWrite(null, 'gcode:start')) {
+            return;
+          }
           this.event.trigger('gcode:start');
+
+          // An event macro can synchronously change settings or the captured proof.
+          if (!this.allowsWrite(null, 'gcode:start')) {
+            return;
+          }
 
           this.workflow.start();
 
@@ -1459,9 +1491,14 @@ class GrblController {
           this.command('gcode:resume');
         },
         'gcode:resume': () => {
+          if (!this.allowsWrite('~', 'gcode:resume')) {
+            return;
+          }
           this.event.trigger('gcode:resume');
 
-          this.write('~');
+          if (this.write('~') === false) {
+            return;
+          }
           this.workflow.resume();
         },
         'feeder:feed': () => {
@@ -1472,7 +1509,9 @@ class GrblController {
           if (this.workflow.state === WORKFLOW_STATE_RUNNING) {
             return;
           }
-          this.write('~');
+          if (this.write('~') === false) {
+            return;
+          }
           this.feeder.unhold();
           this.feeder.next();
         },
@@ -1598,6 +1637,11 @@ class GrblController {
         },
         'gcode': () => {
           const [commands, context] = args;
+          // Inspect manual commands before splitting/stripping their raw text. Loaded
+          // programs use the Sender; only final serial writes accumulate fragments.
+          if (!this.allowsWrite(commands, 'gcode')) {
+            return;
+          }
           const data = ensureArray(commands)
             .join('\n')
             .split(/\r?\n/)
@@ -1975,7 +2019,9 @@ class GrblController {
       // Assertion check
       if (this.isClose()) {
         log.error(`Serial port "${this.options.port}" is not accessible`);
-        return;
+        // Preserve the historical return value and workflow transitions when
+        // no owner has installed a write guard (in particular, without axis A).
+        return this.writeGuards.size > 0 ? false : undefined;
       }
 
       const cmd = data.trim();
@@ -1986,8 +2032,13 @@ class GrblController {
         ...context,
         source: WRITE_SOURCE_CLIENT
       });
-      this.connection.write(data);
-      log.silly(`> ${data}`);
+      const written = this.writeToSerial(data);
+      if (written) {
+        log.silly(`> ${data}`);
+      }
+      // A guard may remove itself while refusing: its refusal must still reach
+      // callers so they do not advance the workflow or feeder after that write.
+      return written === false || this.writeGuards.size > 0 ? written : undefined;
     }
 
     writeln(data, context) {

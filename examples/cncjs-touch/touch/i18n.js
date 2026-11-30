@@ -63,6 +63,8 @@
   }
   function format(code,params,fallback){
     var server=typeof fallback==='string'&&fallback.trim()?fallback:'';
+    // L4 keeps one server refusal code and a stable reason; translate the entire line envelope.
+    if(code==='ETOUCH_START_ROTARY'&&params&&typeof params.reason==='string'&&templates[code+'_REASON_'+params.reason.toUpperCase()]){code+='_REASON_'+params.reason.toUpperCase();server='';}
     var row=typeof code==='string'?templates[code]:null,missing=false;
     if(row&&!(language==='fr'&&server)){
       var fill=function(part){return part.replace(/\{([A-Za-z]+)\}/g,function(all,name){var v=value(params,name);if(v===undefined||v===null){missing=true;return all;}return v;});};

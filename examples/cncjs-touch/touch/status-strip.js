@@ -169,7 +169,9 @@
     text(spindle,live&&finite(m.spindleSpeed)?(laser?'S '+number(m.spindleSpeed):number(m.spindleSpeed)+uiLocale.t(' tr/min')):'—');
     text(target,!m?'—':p?(p.label||uiLocale.t('sans nom'))+' · '+(laser?uiLocale.t('Laser'):p.kind==='cnc'?uiLocale.t('CNC'):uiLocale.t('non confirmé')):uiLocale.t('non indiqué'));
     attr(target.parentNode,'data-kind',p&&p.kind?p.kind:'unknown');
-    text(feed,live&&finite(m.feedrate)?number(m.feedrate)+' mm/min':'—');
+    var programA=!!(m&&m.programCheck&&m.programCheck.rotaryProgram);
+    text(feed.previousSibling,uiLocale.t(programA?'Avance rapportée':'Vitesse'));
+    text(feed,live&&finite(m.feedrate)?number(m.feedrate)+(programA?'':' mm/min'):'—');
     text(file,m&&m.name?(m.originalName||m.name):'—');
     // Stop and Pause need a recent machine state only: the server accepts them without the
     // event stream, so they stay offered while the page reads the state by HTTP. Resume and

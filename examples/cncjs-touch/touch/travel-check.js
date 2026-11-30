@@ -15,6 +15,8 @@
     if(!p||p.units!=='mm'||!Array.isArray(b)||b.length!==4||!b.every(function(v){return number(v)!==null;})||b[2]<b[0]||b[3]<b[1])return unknown('aperçu du fichier indisponible.');
     // A program that starts with relative (G91) moves runs from the tool's current place,
     // not from the work origin the extent is placed at.
+    // Unrolled view (axis A): the second extent is A in degrees, not a Y travel.
+    if(p.rotary)return unknown('vue déroulée (axe A), étendue verticale en degrés.');
     if(p.relativeStart)return unknown('programme en déplacements relatifs (G91) depuis la position de l’outil.');
     // The extent is placed at the active work offset: a program that selects another one
     // (or any one while the active one is unknown) is not placed.

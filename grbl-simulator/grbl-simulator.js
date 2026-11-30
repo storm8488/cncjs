@@ -629,8 +629,9 @@ class GrblSimulator {
         const isG38 = /\bG38\.[2-5]\b/.test(upperLine);
 
         // Check for G0/G1/G2/G3 WITH axis words
-        const hasAxisWords = /[XYZ]-?[\d.]+/.test(upperLine);
-        const isG0123WithAxis = /\b(G0+[0-3]|G[0-3])\b/.test(upperLine) && hasAxisWords;
+        const hasAxisWords = (this.axisA ? /[XYZA][+-]?[\d.]+/ : /[XYZ]-?[\d.]+/).test(upperLine);
+        const isG0123WithAxis = hasAxisWords && (/\b(G0+[0-3]|G[0-3])\b/.test(upperLine) ||
+            (this.axisA && !/[GM]/.test(upperLine) && /^(G0|G1)$/.test(this.parserState.motion)));
 
         // Command uses planner buffer if it's one of these
         const isMotionCmd = isJogCmd || isG2830 || isG38 || isG0123WithAxis;
@@ -1225,9 +1226,10 @@ class GrblSimulator {
         const hasMotion = parsed.commands.some(cmd =>
             cmd.match(/^G0\d?$/) || cmd.match(/^G1\d?$/) ||
             cmd.match(/^G2$/) || cmd.match(/^G3$/)
-        );
+        ) || (this.axisA && parsed.commands.length === 0 && /^(G0|G1)$/.test(this.parserState.motion));
 
-        if (hasMotion && (parsed.coords.x !== null || parsed.coords.y !== null || parsed.coords.z !== null)) {
+        if (hasMotion && (parsed.coords.x !== null || parsed.coords.y !== null || parsed.coords.z !== null ||
+            (this.axisA && parsed.coords.a !== null))) {
             // Execute motion based on type
             const isArc = parsed.commands.some(cmd => cmd.match(/^G[23]$/));
             if (isArc) {
@@ -1596,7 +1598,10 @@ class GrblSimulator {
         const dx = endPosition.x - startPosition.x;
         const dy = endPosition.y - startPosition.y;
         const dz = endPosition.z - startPosition.z;
-        const distance = Math.sqrt(dx * dx + dy * dy + dz * dz);
+        // Optional A model: synthetic four-dimensional metric for protocol tests only.
+        // This does not qualify the real board's rotary feed metric or surface speed.
+        const da = this.axisA ? endPosition.a - startPosition.a : 0;
+        const distance = Math.sqrt(dx * dx + dy * dy + dz * dz + da * da);
 
         // Skip motion if no distance
         if (distance < 0.001) {

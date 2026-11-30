@@ -16,7 +16,9 @@ import { checkProgram } from './program-check.js';
 // eslint-disable-next-line import/extensions
 import { durationOf, createRunTime } from './program-time.js';
 // eslint-disable-next-line import/extensions
-import { createControl, SAFE_ACTIONS } from './control.js';
+import { createControl, SAFE_ACTIONS, safeWrite } from './control.js';
+// eslint-disable-next-line import/extensions
+import { hasGrblSettingWrite, createGrblSettingWriteObserver } from '../../lib/grbl-setting-write.js';
 // eslint-disable-next-line import/extensions
 import { createMotion, maxFeedOf, machinePositionKnown, MAX_JOG_MS, MIN_FEED, envelopeOf, limitsAt, usableOf } from './motion.js';
 // eslint-disable-next-line import/extensions
@@ -33,6 +35,8 @@ import { createPlateProbe } from './plate-probe.js';
 import { createBlockProbe, blockParams } from './block-probe.js';
 // eslint-disable-next-line import/extensions
 import { createAxisASequence } from './axis-a-sequence.js';
+// eslint-disable-next-line import/extensions
+import { createAxisAProgram, AXIS_A_SETTINGS } from './axis-a-program.js';
 // eslint-disable-next-line import/extensions
 import { createSystemCommands } from './system-command.js';
 // eslint-disable-next-line import/extensions
@@ -103,7 +107,6 @@ const allSettings = (c) => {
   return out;
 };
 
-const AXIS_A_SETTINGS = ['$13', '$20', '$103', '$113', '$133'];
 const axisASettingValue = (value) => {
   const n = typeof value === 'string' && value.trim() !== '' && value.length < 32 ? Number(value) : value;
   return typeof n === 'number' && Number.isFinite(n) ? n : null;
@@ -275,13 +278,24 @@ export const createService = (store, config, clock = monotonic, options = {}) =>
   // A known config change must be observed even with no report or snapshot in between.
   // Keep the previous activation separately: configstore reloads before emitting `change`.
   let axisAConfigured = axisAEnabled(config);
+  let axisAConfigValues = { holds: config.get('touch.axisA.holds'), qualified103: config.get('touch.axisA.qualified103') };
   const watchAxisAConfig = config && typeof config.on === 'function' && typeof config.removeListener === 'function';
   const axisAConfigChanged = () => {
     const enabled = axisAEnabled(config);
+    records.forEach((r, c) => {
+      if (enabled && r.rotaryWriteGuard) {
+        c.addWriteGuard(r.rotaryWriteGuard);
+      }
+      rotary.configChanged(c, r, axisAConfigValues);
+      if (!enabled && r.rotaryWriteGuard && !rotary.active(r) && !r.aLost) {
+        c.removeWriteGuard(r.rotaryWriteGuard);
+      }
+    });
     if (!enabled || enabled !== axisAConfigured) {
       records.forEach((r) => axisA.drop(r));
     }
     axisAConfigured = enabled;
+    axisAConfigValues = rotary.configValues();
   };
   // At record creation the controller belongs to this port opening: its settings may already
   // have been read by CNCjs. After any observed banner only a newly received $13 counts.
@@ -306,7 +320,7 @@ export const createService = (store, config, clock = monotonic, options = {}) =>
         Math.abs(Number(read) - qualified) <= 0.001 + 1e-9) {
       view.scale = 'qualified';
     }
-    return view;
+    return r.aLost !== undefined ? { ...view, aLost: r.aLost } : view;
   };
   const axisASequence = createAxisASequence({ config, axisAView, conflict });
   // A reset this service asks for (0x18): what is known of A is dropped at once and stays unknown
@@ -478,6 +492,7 @@ export const createService = (store, config, clock = monotonic, options = {}) =>
         }
         r.reports += 1;
         proof.status(r, payload);
+        rotary.status(c, r, payload);
         if (axisAEnabled(config)) {
           axisA.status(r, payload, { units: axisAReportUnits(c, r), held: axisAResetAt.get(r) === r.startups });
         } else if (r.axisA) {
@@ -574,6 +589,7 @@ export const createService = (store, config, clock = monotonic, options = {}) =>
         changed();
       };
       r.alarmed = (res) => {
+        rotary.lose(c, r);
         r.angularReferenceA = false;
         r.alarm = grblCode(res);
         r.lastAlarm = { code: r.alarm, at: Date.now(), restarted: false };
@@ -594,6 +610,11 @@ export const createService = (store, config, clock = monotonic, options = {}) =>
         changed();
       };
       r.reset = (payload) => {
+        // An external reset abandons the board's partial input just like a sent ^X.
+        if (r.rotaryObserveSettingWrite) {
+          r.rotaryObserveSettingWrite('\x18');
+        }
+        rotary.lose(c, r);
         endSettingsRead(r);
         r.settingsAttempts = 0;
         r.settingsRetryAt = 0;
@@ -671,6 +692,9 @@ export const createService = (store, config, clock = monotonic, options = {}) =>
       // GrblRunner initializes G54 before receiving $G: accept only an observed report.
       r.modal = (payload) => {
         r.modalSeen = clock();
+        if (axisAEnabled(config)) {
+          r.axisAModalIdle = controllerStatus(c).activeState === 'Idle';
+        }
         const value = payload && payload.modal && payload.modal.wcs;
         r.wcs = /^G5[4-9]$/.test(value || '') ? value : null;
         proof.modal(r, payload);
@@ -682,6 +706,7 @@ export const createService = (store, config, clock = monotonic, options = {}) =>
           return;
         }
         if (AXIS_A_SETTINGS.includes(payload.name)) {
+          rotary.setting(c, r, payload.name, axisASettingValue(payload.value));
           axisAReadSettings.set(r, { ...axisASettings(c, r), [payload.name]: axisASettingValue(payload.value) });
         }
         if (payload.name !== '$13') {
@@ -694,6 +719,9 @@ export const createService = (store, config, clock = monotonic, options = {}) =>
         axisAUnits.set(r, units);
       };
       r.file = () => {
+        if (rotary.active(r)) {
+          rotary.lose(c, r);
+        }
         r.job = null;
         r.ticket = null;
         // A program replaced during a framing (an upload of CNCjs, lot F1 review C3) ends it now:
@@ -713,6 +741,12 @@ export const createService = (store, config, clock = monotonic, options = {}) =>
       // must be remembered when it happens to tell a finished job from a stopped one.
       r.end = () => {
         // M2/M30 load G54 again, and the program may have changed the system.
+        // For A, sender.end precedes the controller's final Idle wait. Keep watching
+        // reports until workflow.stop; only then invalidate the captured offset proof.
+        if (rotary.active(r)) {
+          r.rotaryEndPending = true;
+          return;
+        }
         r.offset.invalidate('end');
         if (r.job && r.job.started && !r.job.stopped) {
           r.job.finishedAt = clock();
@@ -763,6 +797,48 @@ export const createService = (store, config, clock = monotonic, options = {}) =>
       c.sender.on('load', r.file);
       c.sender.on('unload', r.file);
       c.sender.on('end', r.end);
+      r.rotarySent = (line) => rotary.sent(r, line);
+      if (typeof c.sender.prependListener === 'function') {
+        c.sender.prependListener('data', r.rotarySent);
+      }
+      r.rotarySettingWrite = (line) => axisAConsoleWrite(c, r, line);
+      if (typeof c.addWriteGuard !== 'function' && c.feeder && typeof c.feeder.prependListener === 'function') {
+        c.feeder.prependListener('data', r.rotarySettingWrite);
+      }
+      if (typeof c.addWriteGuard === 'function') {
+        r.rotaryObserveSettingWrite = createGrblSettingWriteObserver();
+        r.rotaryWriteGuard = (data, command) => {
+          const safe = data !== null && safeWrite(data);
+          const watched = rotary.active(r);
+          try {
+            if (!safe) {
+              rotary.emissionReady(c, r);
+              if (command === 'gcode:start') {
+                rotary.ready(c, r);
+              }
+              if (r.aLost && (command === 'gcode:resume' || String(data).includes('~'))) {
+                return false;
+              }
+            }
+          } catch (err) {
+            // Sender/feeder callbacks run in the parser's stack. Stop and suppress
+            // the write without throwing through the serial receive callback.
+            return false;
+          }
+          if (data !== null) {
+            // Manual gcode/macros are inspected before the Feeder strips comments.
+            // Only actual serial writes feed the fragment accumulator, exactly once.
+            const settingWrite = command === 'gcode' ? hasGrblSettingWrite(data) : r.rotaryObserveSettingWrite(data);
+            axisAConsoleWrite(c, r, data, settingWrite);
+          }
+          return safe || !watched || !r.aLost;
+        };
+        // No serial guard on the historical path where A has never been enabled.
+        // Once enabled, retain it if configuration is removed during a watched run.
+        if (axisAEnabled(config)) {
+          c.addWriteGuard(r.rotaryWriteGuard);
+        }
+      }
       // A new run of the loaded program (also started from CNCjs on the PC) starts
       // clean: the end, stop, restart and probe of an earlier run do not apply to it.
       // It is a started job either way, so its end, errors, alarms and board
@@ -771,6 +847,7 @@ export const createService = (store, config, clock = monotonic, options = {}) =>
       r.run = () => {
         r.foreignHome = null;
         if (r.job) {
+          rotary.arm(c, r);
           r.job.started = true;
           // Started by the service (ownStart, consumed here) or from outside.
           r.job.external = !r.job.ownStart;
@@ -794,7 +871,7 @@ export const createService = (store, config, clock = monotonic, options = {}) =>
           if (r.xyzAt === null || clock() - r.xyzAt > MAX_REPORT_AGE_MS) {
             context.wpos = {};
           }
-          r.job.runTime = createRunTime(durationOf(r.job.analysis, context), clock(), context.overrides);
+          r.job.runTime = createRunTime(rotary.active(r) ? null : durationOf(r.job.analysis, context), clock(), context.overrides);
           // Our own start names its actor; a start made from the classic interface does not.
           const actor = r.job.startActor || { kind: 'socket', id: 'cncjs', label: 'interface CNCjs' };
           r.job.startActor = null;
@@ -810,6 +887,15 @@ export const createService = (store, config, clock = monotonic, options = {}) =>
       // the job is marked stopped with its line like one of ours (E6 / N10). Run
       // before CNCjs's own listener, which rewinds the sender.
       r.stopped = () => {
+        rotary.disarm(r);
+        if (r.rotaryEndPending) {
+          r.rotaryEndPending = false;
+          if (r.aLost) {
+            r.offset.invalidate('end');
+          } else {
+            r.end();
+          }
+        }
         r.offset.invalidate('stop');
         const j = r.job;
         if (j && j.started && !j.stopped && !j.finishedAt && c.sender && c.sender.state && c.sender.state.name === j.name) {
@@ -871,6 +957,10 @@ export const createService = (store, config, clock = monotonic, options = {}) =>
   };
 
   const remove = (c, r) => {
+    rotary.disarm(r);
+    if (r.rotaryWriteGuard) {
+      c.removeWriteGuard(r.rotaryWriteGuard);
+    }
     r.angularReferenceA = false;
     endSettingsRead(r);
     records.delete(c);
@@ -891,6 +981,12 @@ export const createService = (store, config, clock = monotonic, options = {}) =>
       c.runner.removeListener('raw', r.raw);
       c.runner.removeListener('error', r.error);
       c.runner.removeListener('alarm', r.alarmed);
+    }
+    if (c.sender) {
+      c.sender.removeListener('data', r.rotarySent);
+    }
+    if (c.feeder && typeof c.feeder.removeListener === 'function') {
+      c.feeder.removeListener('data', r.rotarySettingWrite);
     }
     if (c.workflow && typeof c.workflow.removeListener === 'function') {
       c.workflow.removeListener('start', r.run);
@@ -1106,8 +1202,49 @@ export const createService = (store, config, clock = monotonic, options = {}) =>
   // Stop sequence (feed hold, then soft reset once at rest): see halt.js.
   const { haltPlan, halt } = createHalt({ clock, controllers, record, later, spindleOn, resetAsked });
 
+  const rotary = createAxisAProgram({
+    config,
+clock,
+conflict,
+axisAView,
+axisASettings,
+later,
+changed,
+modalFresh,
+    check: (c, r) => (r.job && r.job.analysis ? checkProgram(r.job.analysis, machineForCheck(c, r)) : null),
+    stop: (c, r) => {
+      r.ticket = null;
+      const plan = haltPlan(c);
+      // workflow.stop rewinds the program, but leaves the feeder queue intact.
+      // Drop it before disarming: a late ok must not send its next old command.
+      if (c.feeder && typeof c.feeder.reset === 'function') {
+        c.feeder.reset();
+      }
+      c.command('gcode:stop');
+      // The mandatory ! was already sent. Reuse the existing wait-for-rest/reset path.
+      halt(c, plan === 'reset' ? 'reset' : 'settle');
+      log({ event: 'rotary-lost',
+...jobInfo(r.job),
+controller: controllerInfo(c, r),
+actor: SYSTEM,
+        result: 'stop-requested',
+reason: 'Axe A perdu pendant le programme : arrêt demandé.' });
+    }
+  });
+  const axisAConsoleWrite = (c, r, line, settingWrite = hasGrblSettingWrite(line)) => {
+    // Deliberately conservative for every console/raw path: '$' then '=' anywhere,
+    // or a potential $RST, invalidates both the settings evidence and the A reference.
+    if ((axisAEnabled(config) || rotary.active(r)) && settingWrite) {
+      rotary.invalidate(r);
+      rotary.lose(c, r);
+      axisAReadSettings.delete(r);
+      axisAUnits.delete(r);
+    }
+  };
+
   const readyFor = (c, action, revision, travel = null) => {
     const j = validJob(c, revision);
+    rotary.ready(c, record(c), action === 'resume');
     available(c);
     if (record(c).probing) {
       throw conflict('Palpage en cours.');
@@ -1961,6 +2098,20 @@ export const createService = (store, config, clock = monotonic, options = {}) =>
       reportUnits,
       // D2: until proven, what depends on the work offset is not compared (program-check.js).
       offsetProven: r.offset.proven(),
+      ...(axisAEnabled(config) ? { axisA: {
+        enabled: true,
+        ...(() => {
+          const a = axisAView(c, r);
+          const evidence = r.offset.axisAEvidence && r.offset.axisAEvidence();
+          const watch = r.rotaryWatch;
+          return { offsetProven: watch ? !r.aLost : !!(evidence && evidence.proven),
+            wco: watch ? watch.wco : a.wco,
+mpos: a.mpos,
+wcs: watch ? watch.wcs : evidence && evidence.wcs,
+            holds: rotary.held(c, r),
+settings: axisASettings(c, r) };
+        })()
+      } } : {}),
       // Laser additions of the program check, for a machine declared laser only.
       ...(profileOf(c, r).kind === 'laser' ? { laser: { sMax: settingNumber(allSettings(c), 30) } } : {})
     };
@@ -1982,7 +2133,10 @@ export const createService = (store, config, clock = monotonic, options = {}) =>
     controllerInfo,
     machineForCheck,
     // P5: display-only profile captured while walking the loaded program.
-    timingContext: (c) => ({ settings: allSettings(c), overrides: overridesOf(controllerStatus(c)) }),
+    timingContext: (c) => ({ settings: allSettings(c),
+overrides: overridesOf(controllerStatus(c)),
+      ...(axisAEnabled(config) ? { axisA: { enabled: true } } : {}) }),
+    analysisReady: (c) => rotary.analysisReady(c, record(c)),
     resumeMode
   });
 
@@ -2015,6 +2169,12 @@ export const createService = (store, config, clock = monotonic, options = {}) =>
       const feeder = c.feeder.toJSON();
       if (t.oks >= 2 && !feeder.queue && !feeder.pending) {
         t.done();
+        try {
+          rotary.ready(c, r, true);
+        } catch (err) {
+          reject(err);
+          return;
+        }
         c.command('gcode:resume');
         resolve({ message: 'Broche relancée (' + restart.mode + ' S' + restart.speed + '), reprise demandée.' });
         return;
@@ -2461,6 +2621,9 @@ export const createService = (store, config, clock = monotonic, options = {}) =>
       }
     }
     const stopping = ['pause', 'stop', 'spindleStop'].includes(a) || (a === 'motion' && body.operation === 'jog-stop');
+    if (!stopping) {
+      rotary.emissionReady(c, r);
+    }
     let originACancelled = false;
     // A stop ends the D2 transaction where it is: nothing more is written by it.
     if (stopping) {
@@ -3088,7 +3251,7 @@ export const createService = (store, config, clock = monotonic, options = {}) =>
   // A socket command that needs the lease, allowed on `port` (index.js refuseSocket): `full`
   // when it is a full homing cycle (`homing`, or `writeln` of the single line $H, both written at once). Any other one ($HX,
   // a macro, a jog…) cancels a full cycle announced before.
-  const socketCommand = (port, full) => {
+  const socketCommand = (port, full, data) => {
     if (disposed) {
       return;
     }
@@ -3097,6 +3260,9 @@ export const createService = (store, config, clock = monotonic, options = {}) =>
       return;
     }
     const r = record(c);
+    if (data !== undefined) {
+      axisAConsoleWrite(c, r, data);
+    }
     r.foreignHome = full && (controllerStatus(c).activeState || '') !== 'Home' ? clock() : null;
     if (full) {
       // A Home state seen before this command belongs to another cycle.
@@ -3118,6 +3284,13 @@ export const createService = (store, config, clock = monotonic, options = {}) =>
     }
     const c = controllers()[port];
     const r = c && records.get(c);
+    if (r) {
+      try {
+        rotary.emissionReady(c, r);
+      } catch (err) {
+        return err;
+      }
+    }
     if (r && r.settingsRead) {
       return settingsReading();
     }
@@ -3187,6 +3360,9 @@ export const createService = (store, config, clock = monotonic, options = {}) =>
   const uploadRefusal = (port) => {
     const c = !disposed && controllers()[port];
     const r = c && records.get(c);
+    if (r && rotary.active(r)) {
+      return rotary.error('ETOUCH_ROTARY_ANALYSIS');
+    }
     return r && (r.frameStarting || moves.framing(r)) ? conflict(SOCKET_FRAME_BUSY) : null;
   };
 

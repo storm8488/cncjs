@@ -87,12 +87,24 @@
   function outside(check) { return !!(check && (check.verdict === 'outside' || AXES.some(function (a) { return check.axes && check.axes[a] && check.axes[a].verdict === 'outside'; }))); }
   function fileVerdict(check) {
     if (!check) return { text: t('Contrôle indisponible.'), remedy: 'retry' };
+    if (check.rotaryRefusals && check.rotaryRefusals.length) return { text: rotaryRefusal(check.rotaryRefusals[0]), remedy: 'details' };
     if (outside(check)) return { text: blocks(check).length ? overText(blocks(check)[0], true) : t('Le fichier dépasse la course de la machine.'), remedy: '' };
     if (describe(check).verdict === 'validated') return { text: t('Tient dans la machine avec le zéro pièce actuel.'), remedy: '' };
     var codes = (check.codedReasons || []).map(function (r) { return r.code; });
     if (codes.indexOf('ETOUCH_CHECK_OFFSET_UNPROVEN') >= 0) return { text: t('Course pas encore vérifiée : la machine vérifie le zéro pièce.'), remedy: '' };
     if (codes.indexOf('ETOUCH_CHECK_NOT_HOMED') >= 0) return { text: t('Course non vérifiée : origine machine pas prise.'), remedy: 'prise-origine' };
     return { text: t('Course non vérifiable pour ce fichier.'), remedy: 'details' };
+  }
+  // L4 metadata exists only when A is configured on the server. These labels never grant a start.
+  function rotaryProgram(check) { return check && check.rotaryProgram || null; }
+  function degrees(v) { return number(v) ? String(Math.round(v * 1000) / 1000).replace('.', uiLocale.language === 'en' ? '.' : ',') : '—'; }
+  function rotaryRefusal(r) { return r && uiLocale.format ? uiLocale.format(r.code, r.params || { line: r.line, reason: r.reason }, r.message) : msg(r && r.message || ''); }
+  function rotarySummary(check, confirmation) {
+    var r = rotaryProgram(check); if (!r) return '';
+    var lines = [t(r.contract === 'wrapped' ? 'Enroulé' : 'Indexage'), fill('Axe A : de {a1}° à {a2}° (machine {m1}° à {m2}°, course 0 à {low}°)', { a1: degrees(r.aMin), a2: degrees(r.aMax), m1: degrees(r.machineMin), m2: degrees(r.machineMax), low: degrees(number(r.travel) ? -r.travel : null) })];
+    if (confirmation) lines.push(fill(r.holds === true ? 'Tenue A confirmée · repère {wcs}' : 'Tenue A non confirmée · repère {wcs}', { wcs: r.wcs || '—' }));
+    else lines.push(fill('Plage Y : de {min} à {max} mm', { min: fmt(r.yMin), max: fmt(r.yMax) }));
+    return lines.join('\n');
   }
   function axisLines(check) {
     return AXES.map(function (axis) {
@@ -154,6 +166,6 @@
     b.filter(function (r) { return top ? (r.axis || r.params && r.params.axis) !== 'Z' && !/TOO_(LOW|HIGH)$/.test(r.code) : /TOO_(LOW|HIGH)$/.test(r.code); }).forEach(function (r) { captions.push(overText(r, false)); });
     return '<div class="pc-diagram">' + label(heading) + '<svg class="pc-plot" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 430 370" role="img" aria-label="' + escape(t(top ? 'Vue de dessus' : 'Vue de côté')) + '"><defs><pattern id="pc-hatch-' + plane + '" width="8" height="8" patternUnits="userSpaceOnUse"><path d="M-2 2L2-2M0 8L8 0M6 10L10 6"/></pattern></defs><g data-plane="' + plane + '" data-verified="' + ready + '">' + out + '</g></svg><div class="pc-labels">' + captions.map(label).join('') + '</div></div>';
   }
-  var api = { describe: describe, show: show, refusal: refusal, blocks: blocks, overText: overText, outside: outside, fileVerdict: fileVerdict, axisLines: axisLines, drawing: drawing, fmt: fmt };
+  var api = { describe: describe, show: show, refusal: refusal, blocks: blocks, overText: overText, outside: outside, fileVerdict: fileVerdict, axisLines: axisLines, drawing: drawing, fmt: fmt, rotaryProgram: rotaryProgram, rotarySummary: rotarySummary, rotaryRefusal: rotaryRefusal };
   if (typeof module === 'object' && module.exports) module.exports = api; else root.CNCProgramCheckView = api;
 })(typeof window === 'object' ? window : this);

@@ -21,6 +21,9 @@
     var values={appareil:params.appareil||params.owner||error.owner&&error.owner.label||t('autre appareil'),axe:params.axis||params.axe||'—',n:params.n||'—',N:params.over||params.line||'—',champ:params.field||params.name||'—',recherche:params.search||'—',search:params.search||'—',max:params.max||'—',s:params.s||'—',fichier:params.file||'—'};
     var remedies=row.slice(4).filter(function(r){return r&&r!=='aucun';});
     if(error.code==='ETOUCH_OFFSET_CHECKING'){phrase=t('La machine vérifie le zéro pièce. Attendez quelques secondes.');remedies=[];}
+    if(/^ETOUCH_START_ROTARY(?:_|$)|^ETOUCH_ROTARY_ANALYSIS$/.test(error.code||'')){
+      phrase=window.cncI18n.format(error.code,params,message);remedies=error.code==='ETOUCH_START_ROTARY'?['choisir-fichier']:['details'];famille='programme-a';
+    }
     if(error.code==='ETOUCH_OFFSET_MISMATCH'||error.code==='ETOUCH_PROBE_OFFSET'){phrase=t('La machine n’applique pas le zéro pièce enregistré. Refaites-le.');remedies=['refaire-zero','verifier-zero'];}
     if((error.code==='ETOUCH_START_OUTSIDE'||error.code==='ETOUCH_CNC_FRAME_OUTSIDE')&&error.reasons&&error.reasons.length)return lire(error.reasons[0],m);
     if(error.code==='ETOUCH_CHECK_OUTSIDE_G53'){phrase=t('La ligne {N} sort de la machine. Refaire le zéro n’y change rien.');remedies=['choisir-fichier'];}

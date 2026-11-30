@@ -503,6 +503,32 @@ describe('GrblController', () => {
       expect(controller.sender.state.sent).toBe(17);
     });
 
+    test('a write guard refusal stops and empties the sender even without a guard side effect', () => {
+      const { controller, writes } = setup();
+      const end = jest.fn();
+      controller.sender.on('end', end);
+      controller.addWriteGuard((data) => data !== 'G0 Y0\n');
+      controller.sender.load('guard.nc', SHORT_PROGRAM);
+      controller.command('gcode:start');
+
+      const stopped = () => {
+        expect(controller.workflow.state).toBe(WORKFLOW_STATE_IDLE);
+        expect(controller.sender.state.sent).toBe(0);
+        expect(controller.sender.state.received).toBe(0);
+        expect(controller.sender.state.hold).toBe(false);
+        expect(controller.sender.sp.queue).toEqual([]);
+        expect(controller.sender.sp.dataLength).toBe(0);
+        expect(controller.sender.sp.line).toBe('');
+        expect(writes.map(write => write.data)).toEqual(['G0 X0\n']);
+        expect(end).not.toHaveBeenCalled();
+      };
+      stopped();
+      const snapshot = controller.sender.toJSON();
+      controller.runner.parse('ok');
+      stopped();
+      expect(controller.sender.toJSON()).toEqual(snapshot);
+    });
+
     test('gcode:pause writes feed hold and holds off the sender', () => {
       const { controller, writes } = setup();
 
@@ -971,6 +997,70 @@ describe('GrblController', () => {
   });
 
   describe('negative', () => {
+    test('write preserves a refusal when the guard removes itself during the check', () => {
+      const { controller, writes } = setup();
+      const guard = () => {
+        controller.removeWriteGuard(guard);
+        return false;
+      };
+      controller.addWriteGuard(guard);
+
+      expect(controller.write('~')).toBe(false);
+      expect(controller.writeGuards.size).toBe(0);
+      expect(writes).toEqual([]);
+    });
+
+    test('without a write guard, write keeps its historical return value on an open port', () => {
+      const { controller, writes } = setup();
+
+      expect(controller.writeGuards.size).toBe(0);
+      expect(controller.write('?')).toBeUndefined();
+      expect(writes.map(write => write.data)).toEqual(['?']);
+    });
+
+    test.each([false, true])('closed-port resume preserves the historical state transitions only without a guard (guarded=%s)', (guarded) => {
+      const { controller, writes, socketEvents } = setup();
+      if (guarded) {
+        controller.addWriteGuard(() => true);
+      }
+      controller.connection.isOpen = false;
+      controller.workflow.start();
+      controller.workflow.pause();
+
+      expect(controller.writeGuards.size).toBe(guarded ? 1 : 0);
+      expect(controller.write('~')).toBe(guarded ? false : undefined);
+      expect(controller.workflow.state).toBe(WORKFLOW_STATE_PAUSED);
+      expect(controller.sender.state.hold).toBe(true);
+      controller.command('gcode:resume');
+
+      expect(controller.workflow.state).toBe(guarded ? WORKFLOW_STATE_PAUSED : WORKFLOW_STATE_RUNNING);
+      expect(controller.sender.state.hold).toBe(guarded);
+      expect(writes).toEqual([]);
+      expect(serialWrites(socketEvents)).toEqual([]);
+    });
+
+    test.each([false, true])('closed-port feeder start preserves the historical state transitions only without a guard (guarded=%s)', (guarded) => {
+      const { controller, writes, socketEvents } = setup();
+      if (guarded) {
+        controller.addWriteGuard(() => true);
+      }
+      controller.connection.isOpen = false;
+      const reason = { data: 'M0' };
+      controller.feeder.hold(reason);
+      controller.feeder.feed(['G0 X0', 'G0 Y0']);
+
+      expect(controller.writeGuards.size).toBe(guarded ? 1 : 0);
+      controller.command('feeder:start');
+
+      expect(controller.feeder.state.hold).toBe(guarded);
+      expect(controller.feeder.state.holdReason).toEqual(guarded ? reason : null);
+      expect(controller.feeder.state.queue.map(({ command }) => command)).toEqual(guarded ? ['G0 X0', 'G0 Y0'] : ['G0 Y0']);
+      expect(controller.feeder.state.pending).toBe(!guarded);
+      expect(controller.workflow.state).toBe(WORKFLOW_STATE_IDLE);
+      expect(writes).toEqual([]);
+      expect(serialWrites(socketEvents)).toEqual([]);
+    });
+
     test('unknown command writes nothing', () => {
       const { controller, writes, socketEvents } = setup();
 

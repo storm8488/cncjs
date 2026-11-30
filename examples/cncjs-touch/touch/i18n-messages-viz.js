@@ -164,5 +164,7 @@
 ['Le fichier a changé depuis l’aperçu : géométrie complète indisponible.','The file changed since the preview: full geometry unavailable.','El archivo cambió desde la vista previa: geometría completa no disponible.'],
 ['Géométrie complète indisponible sans Worker.','Full geometry unavailable without a Worker.','Geometría completa no disponible sin Worker.'],
 ['Travail en cours : la ligne source n’est pas lue, valeurs du tracé simplifié.','Job running: the source line is not read, values of the simplified path.','Trabajo en curso: la línea de origen no se lee, valores de la trayectoria simplificada.'],
-['Inspection suspendue pendant le travail.','Inspection suspended during the job.','Inspección suspendida durante el trabajo.']
+['Inspection suspendue pendant le travail.','Inspection suspended during the job.','Inspección suspendida durante el trabajo.'],
+['Vue déroulée (axe A) · X et Z en millimètres, A en degrés','Unrolled view (axis A) · X and Z in millimetres, A in degrees','Vista desarrollada (eje A) · X y Z en milímetros, A en grados'],
+['Position outil : vue déroulée (axe A), point non placé.','Tool position: unrolled view (axis A), point not placed.','Posición de la herramienta: vista desarrollada (eje A), punto no colocado.']
 );

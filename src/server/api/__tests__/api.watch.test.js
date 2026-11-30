@@ -136,6 +136,13 @@ describe('api.watch readFile', () => {
     const served = JSON.parse(res.payload.data);
     expect(served).toEqual({ version: 1, file: 'program.nc', fingerprint: fp, size: 7, preview: { thumbnail, bounds: [0, 0, 1, 1], zBounds: [-1, 0], segments: 3, lines: 3 } });
 
+    const rotary = { ...preview, projection: { version: 1, rotary: 'A' } };
+    monitor.readFile.mockImplementationOnce((file, options, callback) => callback(null, JSON.stringify({ ...meta, preview: rotary })));
+    res = makeRes();
+    readFile(makeReq({ contentType: 'application/json', body: { file: 'program.nc.cnctouch.json', part: 'thumbnail' } }), res);
+    await settled();
+    expect(JSON.parse(res.payload.data).preview).toEqual({ ...served.preview, projection: { rotary: 'A' } });
+
     // A sidecar from before thumbnails keeps its image, so the row still has something to show.
     const { thumbnail: omitted, ...older } = preview;
     expect(omitted).toEqual(thumbnail);

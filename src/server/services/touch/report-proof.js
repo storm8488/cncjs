@@ -215,7 +215,8 @@ export const axisAEnabled = (config) => {
 const fourthOf = (fields, pattern, group) => {
   const hit = fields.map((f) => pattern.exec(f)).find(Boolean);
   const list = hit ? hit[group].split(',') : [];
-  return list.length >= 4 ? Number(list[3]) : null;
+  const value = list.length >= 4 ? Number(list[3]) : null;
+  return Number.isFinite(value) ? value : null;
 };
 
 // `a`: the fourth number of the whole position field, null without one. `wco`: the fourth number

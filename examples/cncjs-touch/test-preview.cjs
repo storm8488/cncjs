@@ -99,6 +99,79 @@ const {scan, render} = require('./touch/library-preview.js');
     assert.equal(plain.projection.wcs, 'G54'); assert.equal(plain.projection.programWcs, null); assert.equal(plain.projection.returns, false);
     assert.doesNotMatch(plain.note, /Retour|Mot O|Tracé en/);
   }
+  // Rotary axis A (degrees): an unrolled view, X across, A up in place of Y, Z as depth.
+  {
+    const collect = async (text) => { const moves = []; const r = await scan(text, null, null, null, null, (ax, ay, az, bx, by, bz, mode) => moves.push([ax, ay, az, bx, by, bz, mode])); return {r, moves}; };
+    // Indexing: a pass at A0, a turn to A90 at the safe height, a second pass at A90.
+    let {r, moves} = await collect('G21 G90\nG0 X0 Z5\nG1 Z-1 F100\nG1 X20\nG0 Z5\nG0 A90\nG1 Z-1\nG1 X0\nM30');
+    assert.equal(r.rotary, true); assert.deepEqual(r.bounds, [0, 0, 20, 90]); assert.deepEqual(r.zBounds, [-1, 5]);
+    assert.deepEqual(moves.find(m => m[1] !== m[4]), [20, 0, 5, 20, 90, 5, 0], 'the turn: X20, A0 to A90, at Z5');
+    assert.deepEqual(moves.at(-1), [20, 90, -1, 0, 90, -1, 1], 'second pass at A90');
+    assert.deepEqual(r.trail.slice(-3), [9, 0, 90]); assert.equal(r.trailZ.at(-1), -1);
+    // Wrap: X and A together, a straight line in the unrolled view.
+    ({r, moves} = await collect('G21 G90\nG0 Z3\nG1 Z-0.5 F100\nG1 X30 A360\nM30'));
+    assert.deepEqual(moves.at(-1), [0, 0, -0.5, 30, 360, -0.5, 1]); assert.deepEqual(r.bounds, [0, 0, 30, 360]); assert.equal(r.count, 1);
+    // Vectric Aspire rotary post (no Y, A without spaces, indexing of 0.459 degrees between passes).
+    const vectric = '( VECTRIC POST REVISION )\n( Material Size)\nT1\nG17\nG21\nG90\nG0Z6.350\nG0X0.000A0.000\nS5000M3\nG0X100.000A0.000\nG0Z3.175\n' +
+      'G1Z-0.171F333.3\nG1X99.778Z-0.032F1000.0\nG1X50.000Z-1.000\nG1X0.000Z-0.139\nG1A0.459Z-0.139\nG1X50.000Z-0.800\nG1X100.000Z-0.171\nG1A0.918\nG1X0.000\nG0Z6.350\nM5\nM2';
+    ({r, moves} = await collect(vectric));
+    assert.equal(r.rotary, true); assert.deepEqual(r.bounds, [0, 0, 100, 0.918]); assert.deepEqual(r.zBounds, [-1, 6.35]);
+    assert.deepEqual(moves.find(m => m[1] === 0 && m[4] === 0.459), [0, 0, -0.139, 0, 0.459, -0.139, 1], 'the 0.459 degree step');
+    assert.deepEqual(moves.find(m => m[3] === 50 && m[4] === 0.459).slice(0, 6), [0, 0.459, -0.139, 50, 0.459, -0.8], 'next pass at A0.459');
+    assert.equal(r.lines, 23); assert.deepEqual(r.trail.slice(-3), [23, 0, 0.918]);
+    // Relative A, and degrees whatever the units (G20 scales X, never A).
+    r = await scan('G20 G90\nG0 A45\nG91 A45\nG90 G1 X1 F10');
+    assert.deepEqual(r.bounds, [0, 0, 25.4, 90]); assert.equal(r.relativeStart, false);
+    assert.equal((await scan('G21 G91\nG0 A10\nG1 X5 F100')).relativeStart, true, 'A relative before any absolute A');
+    // Y or an arc with A: the unrolled view cannot show them, refused (before or after the first A).
+    await assert.rejects(scan('G21 G90\nG0 A10\nG1 Y5 F100'), /Ligne 3 : Y ou arc G2\/G3 avec l’axe A/);
+    await assert.rejects(scan('G21 G90\nG0 Y5\nG0 Y0\nG0 A10'), /Ligne 4 : Y ou arc/);
+    await assert.rejects(scan('G21 G90\nG0 A10\nG2 X10 I5 F100'), /Y ou arc/);
+    await assert.rejects(scan('G1 A1 A2'), /axe répété/);
+    assert.deepEqual((await scan('G21 G90\nG0 Y0 A10\nG1 X5 F100')).bounds, [0, 0, 5, 10], 'Y0 is allowed');
+    // G28 without axis words in a program that turns A: A lost too, drawn again once A is given.
+    r = await scan('G21 G90\nG0 Z5 A10\nG1 X5 F100\nG28\nG0 X0 Y0 Z5\nG1 X9\nG0 A20\nG1 X1');
+    assert.equal(r.returns, true); assert.equal(r.count, 3, "G0 A10, G1 X5, then G1 X9 to X1 at A20"); assert.deepEqual(r.bounds, [0, 0, 9, 20]);
+    // Render: the projection says rotary, the note says unrolled, no 3D path, depth colours kept.
+    const c3 = {getContext: () => ({fillRect(){}, beginPath(){}, moveTo(){}, lineTo(){}, stroke(){}}), toDataURL: () => 'data:image/png;base64,AAAA'};
+    const rot = await render(vectric, c3, () => false, () => {});
+    assert.equal(rot.projection.rotary, 'A'); assert.equal(rot.path3d, undefined);
+    assert.match(rot.note, /^Vue déroulée \(axe A\) : X en mm à l’horizontale, A en degrés à la verticale\. Tracé indicatif — G1\/G2\/G3 cyan au-dessus de Z0, du violet/);
+    assert.match(rot.note, /Départ supposé A0\. Rayon du brut inconnu : pas de vue 3D ni d’enroulement\./);
+    const {localize} = require('./touch/library-preview.js');
+    for (const [lang, head, tail] of [['en', /^Unrolled view \(axis A\): X in mm across, A in degrees up\. Indicative drawing — G1\/G2\/G3 cyan/, /Start assumed at A0\. Stock radius unknown: no 3D view and no wrapping\./],
+      ['es', /^Vista desarrollada \(eje A\): X en mm en horizontal, A en grados en vertical\. Trazado indicativo — G1\/G2\/G3 cian/, /Radio del bruto desconocido: sin vista 3D ni enrollado\./]]) {
+      assert.match(localize(rot.note, lang), head, lang); assert.match(localize(rot.note, lang), tail, lang); assert.doesNotMatch(localize(rot.note, lang), /Vue|Départ/, lang);
+    }
+    assert.equal(localize('Ligne 3 : Y ou arc G2/G3 avec l’axe A : la vue déroulée ne les montre pas', 'en'), 'Line 3: Y or G2/G3 arc with axis A: the unrolled view does not show them');
+    assert.match((await render('G21 G90\nG0 A90\nG1 X5 F100', c3, () => false, () => {})).note, /^Vue déroulée \(axe A\).*Tracé indicatif — G1\/G2\/G3 bleu, G0 gris\./);
+    // Without A: nothing changes (no flag, the XY note, same bounds and trail).
+    const flat = await render('G21 G90\nG0 X10 Y10 Z5\nG1 Z-1 F100\nG1 X20', c3, () => false, () => {});
+    assert.equal('rotary' in flat.projection, false); assert.match(flat.note, /^Projection XY indicative — G1\/G2\/G3 cyan/); assert.doesNotMatch(flat.note, /déroulée|A0/);
+    assert.deepEqual(flat.bounds, [0, 0, 20, 10]); assert.deepEqual(flat.zBounds, [-1, 5]); assert.deepEqual(flat.trail.slice(-3), [4, 20, 10]);
+    assert.equal((await scan('G21 G90\nG2 X10 Y0 I5 J0 F100\nG0 Y5')).rotary, false);
+    // Scales: the unrolled view stretches X (mm) and A (degrees) apart to fill the 880 x 440 frame;
+    // the tool-position projection (trail) follows it. Without A, the same pixels as before.
+    const {project} = require('./touch/tool-position.js');
+    const pen = () => { const pts = []; return {pts, canvas: {getContext: () => ({fillRect(){}, beginPath(){}, moveTo(x, y){ pts.push([x, y]); }, lineTo(x, y){ pts.push([x, y]); }, stroke(){}}), toDataURL: () => 'data:image/png;base64,AAAA'}}; };
+    const extent = (pts) => [Math.min(...pts.map(p => p[0])), Math.min(...pts.map(p => p[1])), Math.max(...pts.map(p => p[0])), Math.max(...pts.map(p => p[1]))];
+    const near = (a, b, m) => assert.ok(a.length === b.length && a.every((v, i) => Math.abs(v - b[i]) < 1e-9), m + ': ' + JSON.stringify([a, b]));
+    let p = pen();
+    const wide = await render('G21 G90\nG1 X100 A360 F100\nG1 X0', p.canvas, () => false, () => {});
+    assert.deepEqual(wide.bounds, [0, 0, 100, 360]); assert.equal(wide.projection.rotary, 'A');
+    near(extent(p.pts), [40, 50, 920, 490], 'X 0 to 100 mm and A 0 to 360 degrees fill the frame (margins kept)');
+    const e = extent(p.pts); assert.ok(Math.abs((e[2] - e[0]) / (e[3] - e[1]) - 2) < 1e-9, 'aspect of the frame, not 100:360');
+    const at = (proj, x, y) => { const q = project(proj, {x, y}); return [q.x * 960, q.y * 540]; };
+    near(at(wide.projection, 0, 0), [40, 490], 'trail: start'); near(at(wide.projection, 100, 360), [920, 50], 'trail: X100 A360');
+    near(at(wide.projection, 50, 90), [480, 380], 'trail: X50 A90');
+    // A narrow A range (Vectric indexing of 0.918 degrees) fills the height too.
+    p = pen(); await render(vectric, p.canvas, () => false, () => {}); near(extent(p.pts), [40, 50, 920, 490], 'Vectric sample');
+    // Without A: the uniform scale, pixel for pixel (scale 22, offsets 150 and 50 for 30 x 20 mm).
+    p = pen();
+    const xy = await render('G21 G90\nG0 X10 Y10\nG1 X30 Y20 F200', p.canvas, () => false, () => {});
+    assert.deepEqual(p.pts, [[0 + 150, 490], [150 + 220, 490 - 220], [150 + 220, 490 - 220], [150 + 660, 490 - 440]]);
+    near(at(xy.projection, 10, 10), [370, 270], 'project without A'); near(at(xy.projection, 30, 20), [810, 50], 'project without A');
+  }
   let count=0;
   const big = 'G90 G21\nG1 X1\n' + Array.from({length:120001},(_,i)=>'X'+(i%2 ? 1 : 2)).join('\n');
   result = await scan(big,()=>count++);

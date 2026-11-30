@@ -97,8 +97,29 @@ nothing changes.
 | L14 | The TCP server sends no banner on a connection: the version is known from `$I` |
 | L15 | The homing cycle lasts `homingMs` (1500 ms by default) |
 
-Also in this profile only: `G53` (machine coordinates for the line), `G10 L20` and `P0`. Not
-modelled: four axes in the reports, the board's Wi-Fi.
+Also in this profile only: `G53` (machine coordinates for the line), `G10 L20` and `P0`.
+The board's Wi-Fi is not modelled.
+
+## Optional A model and Touch L4 bench
+
+`new GrblSimulator({ profile: 'lunyee', axisA: true })` adds the optional fourth
+coordinate to status and parameter reports, A offsets and A jogging. The L4 extension
+also executes A-only G0/G1 blocks and combined X/Z/A blocks, including modal continuations,
+with planner buffering, pause, resume and reset. Without `axisA: true`, the historical
+three-axis model and wire formats stay unchanged.
+
+The optional model uses a synthetic Euclidean XYZ/A distance to give rotations a duration.
+It does **not** qualify the manufacturer's feed metric, surface speed, holding torque,
+physical stop behavior or real A limits. Its assumed A machine travel is `[-$133, 0]`.
+
+Run `npx jest grbl-simulator/__tests__/axis-a-l4-programs.test.js --coverage=false` from
+the repository root. The bench uses the actual Touch service, GrblController, Sender and
+GrblRunner, with only the serial connection replaced by an in-memory wire to this model.
+It acquires the real software offset proof and zero A, streams both synthetic indexing
+and Aspire-shaped wrapped programs, checks exact transmitted program bytes, pauses and
+resumes, completes normally (including G55 followed by M30 returning to G54), and stops.
+No socket or CNC is contacted. This transport runs on Windows without `socat`; it does
+not exercise the Linux `/tmp/ttyGRBL` bridge or a real serial driver.
 
 ## References
 

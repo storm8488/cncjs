@@ -182,7 +182,7 @@ const refuseSocket = (socket, port, kind, cmdOrData) => {
     // Allowed: what it sends decides whether a homing cycle seen next may teach the
     // travel convention (job-service socketCommand). Stops and status queries change nothing.
     if (!safe) {
-      service.socketCommand(port, fullHoming(kind, cmdOrData));
+      service.socketCommand(port, fullHoming(kind, cmdOrData), kind === 'command' ? undefined : cmdOrData);
     }
     return null;
   } catch (err) {

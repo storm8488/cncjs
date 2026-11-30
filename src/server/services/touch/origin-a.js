@@ -93,6 +93,7 @@ export const createOriginA = (deps) => {
   };
   const run = async (c, ticket, actor) => {
     const r = record(c);
+    const referenceEpoch = r.axisAReferenceEpoch || 0;
     const p = ticket.params;
     if (modalWcs(r) !== p.wcs) {
       fail('ETOUCH_ORIGIN_A_WCS');
@@ -209,7 +210,7 @@ export const createOriginA = (deps) => {
         r.originChecking = true;
       }
       const current = position(c, r);
-      if (!alive() || !near(current.mpos, p.machine.a) || !xyzNear(r.pos && r.pos.m, p.machine) ||
+      if (!alive() || (r.axisAReferenceEpoch || 0) !== referenceEpoch || !near(current.mpos, p.machine.a) || !xyzNear(r.pos && r.pos.m, p.machine) ||
           !near(current.wco, p.wco.a) || !xyzNear(r.wcoKept, p.wco)) {
         fail('ETOUCH_ORIGIN_A_MOVED');
       }
@@ -232,11 +233,12 @@ export const createOriginA = (deps) => {
       validate(post, true);
       await wait(() => reportAfterOk && lastReport <= r.reports);
       const final = position(c, r);
-      if (!near(final.mpos, p.machine.a) || !near(final.wpos, 0) || !xyzNear(r.pos && r.pos.m, p.machine) ||
+      if ((r.axisAReferenceEpoch || 0) !== referenceEpoch || !near(final.mpos, p.machine.a) || !near(final.wpos, 0) || !xyzNear(r.pos && r.pos.m, p.machine) ||
           !xyzNear(r.wcoKept, p.wco)) {
         fail('ETOUCH_ORIGIN_A_UNCONFIRMED');
       }
       r.angularReferenceA = true;
+      r.angularReferenceAHeld = !!deps.axisASettings && deps.axisASettings(c, r).$1 === 255 && config.get('touch.axisA.holds') === true;
       r.offset.confirmAxisA({ wcs: p.wcs, stored: four(post[p.wcs]), g92: four(post.G92), tlo: num(post.TLO), after });
       log({ event: 'origin', controller: controllerInfo(c, r), wcs: p.wcs, axes: ['A'], machine: p.machine, command: line, actor: actor || null, result: 'set' });
       return { message: 'Zéro A réglé', command: line };

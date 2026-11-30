@@ -367,7 +367,7 @@ La cascade est vérifiée par `test-axis-a-l1.cjs` sur le DOM de la page pour `R
 
 Compte rendu logiciel : `../axe-a/L2-L3-RAPPORT.md`. **Ces essais restent à réaliser par l'opérateur.** T1 à T3 ont qualifié `$103=53.333`, pilote en 1/16, un tour réel pour `A-360`. T4 (`$J=` A), T8 (zéro A) et T7 (bornes réelles) ne sont pas encore acquis.
 
-Avant tout mouvement : mandrin vide, clé retirée, mors serrés à vide, aucun câble ni pince dans le volume balayé, broche arrêtée, outil dégagé, Z en haut et XY loin du mandrin, arrêt d'urgence accessible. Le mandrin reste libre au repos (`$1=25`) : ces essais ne qualifient aucune coupe. Ne pas tourner le mandrin à la main pendant un essai ; la carte ne mesurerait pas forcément cette rotation.
+Avant tout mouvement : mandrin vide, clé retirée, mors serrés à vide, aucun câble ni pince dans le volume balayé, broche arrêtée, outil dégagé, Z en haut et XY loin du mandrin, arrêt d'urgence accessible. Lors de la rédaction L2/L3, le mandrin était libre au repos (`$1=25`) ; **mise à jour du 28 novembre au soir : `$1=255` posé et relu, T5 encore à faire**, suivant la section L4 ci-dessous. Ces essais L2/L3 ne qualifient aucune coupe. Ne pas tourner le mandrin à la main pendant un mouvement ; la carte ne mesurerait pas forcément cette rotation.
 
 À l'installation seulement, l'opérateur pose `touch.axisA.enabled: true` et `touch.axisA.qualified103: 53.333` dans `.cncrc`. `touch.axisA.holds` reste absent. Touch ne modifie aucun `$103`, `$113`, `$133`, `$1` ou `$20`. Après relecture, noter `$13=0`, `$103=53.333`, `$113=2000`, `$133=36000`, `$20=1`, ainsi que MPos/WPos/WCO A et le repère actif. Si un réglage diffère, suspendre l'essai.
 
@@ -402,4 +402,87 @@ Avant tout mouvement : mandrin vide, clé retirée, mors serrés à vide, aucun 
 
 Après T4 et T8, garder A à son angle et refaire un palpage plaque puis bloc habituel, et un cadrage à vide. Vérifier A avant/après : inchangé. Si le logiciel signale une perte ou un mouvement A, conserver le message et interrompre l'essai. **Ne pas provoquer une rotation manuelle ni injecter un mouvement A pendant un palpage réel** pour tester la garde : les cas rotation pendant une ligne, retour et perte 4→3→4 sont exercés sur le banc logiciel.
 
-**À rendre** : version Touch, réglages lus, photos FR/EN/ES de l'écran 3, réponses T4 et T8, quatre valeurs avant/après, différences XYZ éventuelles, comportement Arrêter et refus de borne. T7 reste distinct ; aucun parcours de 36000° pour le valider. Aucun programme A/L4 ni coupe avec ce mandrin non tenu.
+**À rendre** : version Touch, réglages lus, photos FR/EN/ES de l'écran 3, réponses T4 et T8, quatre valeurs avant/après, différences XYZ éventuelles, comportement Arrêter et refus de borne. T7 reste distinct ; aucun parcours de 36000° pour le valider. Aucun programme A/L4 ni coupe avant T5 et les préalables de la section suivante.
+
+## Axe A — L4, indexage et enroulé (28 novembre 2026)
+
+Référence : `../axe-a/L4-CONCEPTION.md`, révision 4 consolidée, historique incluant l'avis 16. Résultats logiciels : `../axe-a/L4-RAPPORT.md`. **Les étapes qui suivent sont à réaliser par l'opérateur sur la machine ; les tests logiciels ne les valident pas.** Aucun changement de réglage carte n'est envoyé par Touch.
+
+Faits fournis : `$103=53.333` qualifié, `$113=2000`, `$123=50`, `$133=36000`, `$20=1`, `$13=0`, `$1=255` posé et relu le 28 novembre. A n'a pas de capteur. La course machine `[-36000, 0]` reste une hypothèse conservatrice : **T7 n'est pas validé**. Ne pas chercher ses extrémités pour cet essai. `touch.axisA.holds` reste absent tant que T5 n'est pas réussi ; le refus de départ des programmes A est alors attendu.
+
+### L4-0 — installation et témoin sans mouvement
+
+1. Installer le lot selon la procédure habituelle, puis recharger le kiosque ; vérifier la nouvelle version de cache dans la page. Garder la sauvegarde de `.cncrc` et ses autres réglages. Cette section ne demande aucun réglage carte supplémentaire.
+2. Conserver `touch.axisA.enabled: true` et `touch.axisA.qualified103: 53.333`, sans ajouter `holds`. Relire `$$`, `$G` et `$#` depuis le PC au repos. Relever les valeurs ci-dessus, le repère actif, MPos/WPos/WCO A, les quatre valeurs du repère et G92. G92 A doit être lu et nul ; suspendre l'essai si une valeur diffère, manque ou devient illisible.
+3. Charger un fichier A synthétique court avec `G21 G90 G94 G1 A90 F360`, **sans confirmer de départ**. Le départ doit être refusé pour la tenue non déclarée (`ETOUCH_START_ROTARY_HOLD`) une fois les autres lectures et le contrôle du fichier disponibles. Aucun mouvement ne doit suivre. Ne pas utiliser de dérogation de course : les refus A ne sont pas dérogeables.
+4. Charger un fichier XYZ habituel : les contrôles de course XYZ et leurs refus doivent rester habituels. Avec A configuré, les expressions CNCjs, B/C, `$…`, G28/G30 et les espaces à l'intérieur d'un mot sont toutefois refusés aussi dans un fichier XYZ ; un fichier Aspire ordinaire ne doit pas contenir ces constructions.
+
+### T5 — tenue au repos, puis déclaration `holds`
+
+1. Mandrin vide, mors serrés à vide, clé retirée, broche arrêtée et désalimentée, aucun programme chargé en exécution. Dégager outil, bridage et câbles. Vérifier Idle ; attendre **10 secondes sans mouvement** après le dernier pas A.
+2. Au repos seulement, essayer doucement de tourner le mandrin à la main, sans outil ni rallonge et sans forcer. Il doit rester tenu. Retirer les mains avant toute commande. Noter « tenu » ou « libre », `$1` relu et l'heure. Une rotation manuelle peut ne pas être mesurée par la carte : l'ancien zéro est à refaire dans tous les cas après T5.
+3. S'il est libre, s'il bouge ou si le résultat est douteux : arrêter le protocole, **laisser `holds` absent ou faux**, ne lancer aucun programme A. Ne pas essayer de compenser en modifiant une valeur carte depuis Touch.
+4. Seulement si T5 réussit, l'opérateur sauvegarde puis modifie le fichier `.cncrc` du serveur de la tablette. Dans l'objet `touch.axisA` existant, conserver `enabled` et `qualified103`, puis ajouter `holds: true` :
+
+```json
+"axisA": {
+  "enabled": true,
+  "qualified103": 53.333,
+  "holds": true
+}
+```
+
+5. Vérifier que le fichier reste un JSON valide et conserver toutes ses autres clés. La configuration est relue à chaud ; ce changement invalide l'ancien repérage A. Relire les réglages au repos, dont `$1=255`, puis réaliser le **nouveau zéro** ci-dessous. T5 constate une tenue au repos ; il ne qualifie ni le couple de coupe ni l'absence de pas perdus.
+
+### L4-1 — repérer A à −180° machine
+
+1. T4 et T8 doivent avoir réussi. Garder mandrin vide, broche arrêtée, Z dégagé et XY hors du volume balayé. Avec les pas L3 déjà validés, amener **MPos A à −180°**, en contrôlant la valeur après chaque pas. Il s'agit de la position machine, pas de WPos. Ne pas mettre la machine à zéro par redémarrage ni tourner le mandrin à la main.
+2. Vérifier au repos `$1=255`, `$13=0`, `$20=1`, `$103=53.333`, `$113=2000`, `$133=36000`, puis `$G` en G21/G94 dans le repère choisi (G54 pour les fichiers ci-dessous). Relire les décalages et G92 A nul. Attendre deux rapports A stables.
+3. Toucher « Zéro A ici », vérifier le repère dans la confirmation et confirmer. Attendre **« Zéro A réglé »**. MPos A doit rester −180° ; WPos A doit être 0 à 0,01° près ; WCO A et le décalage G54 A relu doivent valoir −180°. X/Y/Z ne changent pas.
+4. Si le zéro n'est pas confirmé, arrêter : le décalage a peut-être été écrit. Conserver les rapports bruts. Un redémarrage, une alarme, une perte A/liaison ou un changement de tenue/qualification/réglage suivi impose de refaire les lectures puis ce repérage avant tout nouveau départ.
+
+### T9 — rotation A90 chronométrée
+
+1. Préparer ce fichier exact, mandrin vide, fraise en l'air, dans le repère G54 vérifié ci-dessus :
+
+```gcode
+G21 G90 G94 G1 A90 F360
+M30
+```
+
+2. À 4 · Contrôle, vérifier **Indexage**, plage pièce A=90°, cible machine A=−90° et course annoncée 0 à −36000°. Lire les deux avertissements : volume balayé non vérifié, vitesse sur la pièce non calculée. La durée estimée doit rester absente ; le suivi avance par lignes.
+3. Ouvrir la confirmation : contrat, plage A, tenue et G54 doivent être visibles. Confirmer seulement si ces valeurs concordent. Chronométrer la rotation : **15 secondes nominales** pour 90° à F360, sans en déduire une vitesse sur la surface. Relever l'angle réel au repère mécanique, l'angle rapporté et la durée ; arrêter au premier écart inexpliqué.
+4. Laisser finir normalement : aucun message « Axe A perdu… » ne doit apparaître. Ne pas reprendre à une ligne : ce chemin reste refusé pour tout programme A.
+
+### L4-2 — indexage quatre faces, à vide
+
+1. Revenir A pièce=0 par pas validés (MPos=−180°), sans toucher à l'origine. Recontrôler le dégagement sur un tour complet, mandrin vide. Préparer :
+
+```gcode
+G21 G90 G94 G54
+G0 A0
+G1 A-90 F360
+G1 A-180
+G1 A-270
+M30
+```
+
+2. Vérifier **Indexage**, plage pièce −270 à 0°, plage machine −450 à −180°. Ces quatre positions représentent quatre faces ; aucun mouvement XYZ ni démarrage de broche n'est inclus dans ce fichier. Confirmer et observer les positions rapportées et les repères réels.
+3. Pendant une rotation, demander Pause ; attendre le repos Hold. Noter le maintien de l'angle, puis Reprendre après vérification du dégagement. La reprise simple doit être possible sans nouveau zéro ; une reprise à une ligne doit rester refusée.
+4. Sur un second passage, Pause, Reprendre puis Arrêter pendant une rotation. Noter le délai constaté, la position finale et le message. « Arrêt demandé » ne signifie pas immobilisation déjà confirmée. Après réinitialisation/alarme, refaire les préalables et le repérage avant la suite. Ne pas provoquer de perte USB ni d'alarme pour ce protocole.
+
+### L4-3 — enroulé Aspire court, fraise en l'air
+
+1. Obtenir un **vrai petit fichier Aspire en mode enroulé, Y enroulé en A**, sans arcs, sans changement de repère et sans Y après le premier A. Le fichier synthétique du banc ne remplace pas ce premier échantillon réel. Garder une copie de l'export original et relever le post-processeur et le diamètre configuré.
+2. Préparer une version d'essai à vide dont le trajet est **relevé de 10 mm en Z**, puis contrôler toutes les cotes et la course machine. Ne pas déplacer le zéro Z au hasard : vérifier l'ensemble du parcours ainsi décalé, la course restante et le volume des mors, de la pièce et des câbles. Broche arrêtée pour l'essai à vide ; aucune coupe.
+3. À 4 · Contrôle, vérifier **Enroulé**, les plages A pièce/machine et Y, le même repère prouvé, les deux avertissements permanents et l'absence de durée estimée. Le tracé doit annoncer « Aperçu sans la rotation A » ; il ne valide pas le volume balayé. La confirmation redit contrat, plage, tenue et repère.
+4. Lancer un premier passage court ; tester Pause/Reprendre, puis sur un autre passage Arrêter. Le suivi affiche A et « Avance rapportée » sans unité. Ne pas interpréter ce nombre comme une vitesse à la surface de la pièce.
+5. Répéter la lecture de Contrôle, d'un refus et de la confirmation en FR, EN, ES, résolution 1366×911, perf-v2 : textes lisibles, boutons accessibles, aucun nouveau défilement. Ne pas valider la fenêtre de départ pendant ces vérifications visuelles.
+
+### L4-4 — premier essai en bois tendre et relevé
+
+Après réussite des étapes précédentes seulement, l'opérateur choisit une petite pièce en bois tendre, un bridage adapté et des paramètres de coupe conservateurs. Vérifier toute la rotation de la pièce et des mors sans contact avec outil, bridage ou câbles, puis refaire le repérage si la pièce ou le mandrin a été déplacé. Observer le repère mécanique après chaque face/passe ; toute perte de pas, rotation du bridage ou tenue insuffisante arrête l'essai. La tenue sous effort n'est pas acquise par T5.
+
+**Relevé à rendre** : version installée et cache ; copie des réglages lus ; résultat daté T5 et pose de `holds` ; preuve du nouveau zéro postérieur ; temps et angle T9 ; journaux et positions Pause/Reprendre/Arrêter ; photos Contrôle/confirmation FR/EN/ES ; export Aspire original, version d'essai à vide, post-processeur et diamètre ; observation du premier essai bois. Conserver tout refus avec ligne/motif exacts. Ne pas contourner une perte A par la seule restauration de l'affichage : `aLost` reste verrouillé jusqu'au départ suivant, après remise en état et nouveau repérage.
+
+**Non validé par ce protocole logiciel** : couple réel, métrique d'avance du firmware, efficacité physique de `!`/reset, cadence réelle des rapports A/WCO, course réelle T7 et absence de collision. Ces résultats restent à établir sur la machine, séparément des bancs.

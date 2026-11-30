@@ -736,6 +736,12 @@
 
 /* Rotary A: short operator reasons; the full transaction message remains in details. */
 (function(){
+  var row=['programme-a','Programme A refusé : vérifiez le motif.','A program refused: check the reason.','Programa A rechazado: compruebe el motivo.','details'];
+  window.CNCTouchRefus.familles.push(row);
+  ['ETOUCH_START_ROTARY','ETOUCH_START_ROTARY_HOLD','ETOUCH_START_ROTARY_REFERENCE','ETOUCH_START_ROTARY_MODAL','ETOUCH_START_ROTARY_LOST','ETOUCH_ROTARY_ANALYSIS'].forEach(function(code){window.CNCTouchRefus.codes[code]='programme-a';});
+  (window.CNCTouchMessages=window.CNCTouchMessages||[]).push(row.slice(1,4));
+})();
+(function(){
   'use strict';
   var data=window.CNCTouchRefus;
   var families=[
