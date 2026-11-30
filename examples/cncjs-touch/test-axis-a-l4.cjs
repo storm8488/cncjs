@@ -56,6 +56,9 @@ function fixture(language) {
       const phr = q.window.cncRefus.lire(refusal).phrase;
       eq(phr, q.node('check-rotary').textContent, 'same translation in HTTP and snapshot');
       ok(!phr.includes('Motif serveur'), 'stable reason translated');
+      if (reason === 'range') {
+        ok(phr.includes(q.window.cncI18n.t('Zéro A ici')), 'range refusal names the work zero button');
+      }
     }
     q.send({});
     eq(q.node('check-a-summary').hidden, true); eq(q.node('check-a-scope').hidden, true);

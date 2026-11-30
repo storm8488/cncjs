@@ -299,7 +299,7 @@
     ['travel','course $133 inconnue ou non positive','travel $133 unknown or not positive','recorrido $133 desconocido o no positivo'],
     ['softLimits','limites $20=1 requises','limits $20=1 required','se requieren límites $20=1'],
     ['initialRange','position A initiale hors course','initial A position outside travel','posición inicial A fuera del recorrido'],
-    ['range','cible A hors course avec la marge de 0,02°','A target outside travel including the 0.02° margin','destino A fuera del recorrido con el margen de 0,02°']
+    ['range','cible A hors course (marge 0,02°). Si A est au zéro machine et que le programme va de 0 vers les angles positifs, tournez A vers le négatif en prévoyant toute l’étendue du programme et un peu plus de 0,02° de marge. Appuyez ensuite sur « Zéro A ici »','A target outside travel (0.02° margin). If A is at machine zero and the program goes from 0 to positive angles, rotate A in the negative direction by the full program span, allowing a little more than 0.02° extra. Then press “Zero A here”','destino A fuera del recorrido (margen de 0,02°). Si A está en el cero máquina y el programa va de 0 a ángulos positivos, gire A en sentido negativo todo el recorrido angular del programa y añada un margen de algo más de 0,02°. A continuación, pulse «Cero A aquí»']
   ];
   reasons.forEach(function(r){window.CNCTouchCodes.push(['ETOUCH_START_ROTARY_REASON_'+r[0].toUpperCase(),'Programme refusé, ligne {line} : '+r[1]+'.','Program refused, line {line}: '+r[2]+'.','Programa rechazado, línea {line}: '+r[3]+'.']);});
 })();

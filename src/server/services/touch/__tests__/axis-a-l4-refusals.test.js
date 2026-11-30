@@ -58,6 +58,7 @@ describe.each([false, true])('L4 dynamic range rechecked at both decisions, over
     b.rest({ wco: b.wco });
     const refusal = await b.refused(b.prepare(extra));
     expect(refusal).toMatchObject({ code: 'ETOUCH_START_ROTARY', reason: 'range' });
+    expect(refusal.message).toContain('toute l’étendue du programme et un peu plus de 0,02° de marge. Appuyez ensuite sur « Zéro A ici »');
     expect(await b.refused(b.req('start', { nonce: ticket.nonce }))).toMatchObject({ code: 'ETOUCH_START_ROTARY', reason: 'range' });
     expect(b.c.written).not.toContain('START\n');
   });

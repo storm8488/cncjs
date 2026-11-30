@@ -35,7 +35,7 @@ const REASONS = {
   travel: 'Course A $133 inconnue ou non positive.',
   softLimits: 'Les limites logicielles $20 doivent valoir 1.',
   initialRange: 'Position machine A initiale hors de la course de −$133 à 0°.',
-  range: 'Cible A hors course : une marge intérieure de 0,02° est exigée.'
+  range: 'Cible A hors course (marge 0,02°). Si A est au zéro machine et que le programme va de 0 vers les angles positifs, tournez A vers le négatif en prévoyant toute l’étendue du programme et un peu plus de 0,02° de marge. Appuyez ensuite sur « Zéro A ici ».'
 };
 
 export const rotaryRefusal = (line, reason, params = {}) => ({
