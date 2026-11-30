@@ -165,16 +165,21 @@
   function describe(file, preview, fingerprint) {
     $('library-image').cncPreview = preview ? { file: file, fingerprint: typeof fingerprint === 'string' ? fingerprint : '', projection: preview.projection, zBounds: preview.zBounds, path3d: preview.path3d || null, estimate: preview.estimate || null, laser: preview.laser || null } : null;
   }
-  // Row thumbnails and XY extents come from each file's stored preview, read one
+  // Row thumbnails and extents come from each file's stored preview, read one
   // at a time in idle time after the list is drawn (never before the selected
   // file's own detail), and cached per file version. Without requestIdleCallback
   // (tests, very old browsers) rows simply show no thumbnail.
   // thumbIdle: a requestIdleCallback id; thumbRetry: the 500 ms retry's setTimeout id (both cancelled by unmount()).
   var thumbs = Object.create(null), thumbBusy = false, thumbIdle = null, thumbRetry = null;
   function thumbKey(f) { return f.name + ':' + (f.previewMtime || ''); }
-  function rowInfo(f, bounds) {
+  function rowInfo(f, thumb) {
+    var bounds = thumb && thumb.bounds;
     var valid = Array.isArray(bounds) && bounds.length === 4 && bounds.every(function (n) { return typeof n === 'number' && isFinite(n); }) && bounds[2] >= bounds[0] && bounds[3] >= bounds[1];
-    var extent = valid ? Math.round(bounds[2] - bounds[0]) + ' × ' + Math.round(bounds[3] - bounds[1]) + ' mm · ' : '';
+    var extent = '';
+    if (valid) {
+      var width = Math.round(bounds[2] - bounds[0]), height = Math.round(bounds[3] - bounds[1]);
+      extent = (thumb.rotary ? width + ' mm × ' + height + '°' : width + ' × ' + height + ' mm') + ' · ';
+    }
     return extent + size(f.size) + ' · ' + new Date(f.mtime).toLocaleString(window.cncI18n ? window.cncI18n.locale : 'fr-FR');
   }
   function scheduleThumbs() {
@@ -205,12 +210,12 @@
     // from before thumbnails still answers with its full image, downscaled here.
     request('POST', 'file', { file: file.name + suffix, part: 'thumbnail' }, 'thumb').then(function (response) {
       var meta = JSON.parse(response.data), p = meta && meta.file === file.name && verdict(response, meta).state !== 'stale' && meta.preview || {};
-      var bounds = Array.isArray(p.bounds) ? p.bounds : null;
-      if (typeof p.thumbnail === 'string' && p.thumbnail.length <= 120000 && /^data:image\/png;base64,[A-Za-z0-9+/=]+$/.test(p.thumbnail)) { thumbs[key] = { image: p.thumbnail, bounds: bounds }; return undefined; }
+      var thumb = { bounds: Array.isArray(p.bounds) ? p.bounds : null, rotary: p.projection && p.projection.rotary === 'A' };
+      if (typeof p.thumbnail === 'string' && p.thumbnail.length <= 120000 && /^data:image\/png;base64,[A-Za-z0-9+/=]+$/.test(p.thumbnail)) { thumb.image = p.thumbnail; thumbs[key] = thumb; return undefined; }
       var image = typeof p.image === 'string' && p.image.length <= 2500000 && /^data:image\/png;base64,[A-Za-z0-9+/=]+$/.test(p.image) ? p.image : '';
       // The stored preview is 960 × 540: a 192 × 108 copy is kept for the row, so the
       // list never decodes five full previews when it is shown again.
-      return downscale(image).then(function (small) { thumbs[key] = { image: small, bounds: bounds }; });
+      return downscale(image).then(function (small) { thumb.image = small; thumbs[key] = thumb; });
     }).catch(function () { thumbs[key] = { image: '', bounds: null }; }).then(function () { thumbBusy = false; applyThumbs(); scheduleThumbs(); });
   }
   function downscale(image) {
@@ -237,7 +242,7 @@
       if (!t || !row._img) return;
       if (t.image) { if (row._img.getAttribute('src') !== t.image) row._img.setAttribute('src', t.image); property(row._img, 'hidden', false); }
       else property(row._img, 'hidden', true);
-      property(row._info, 'textContent', rowInfo(f, t.bounds));
+      property(row._info, 'textContent', rowInfo(f, t));
     });
   }
   function selectedRow() {
@@ -317,8 +322,7 @@
       }
       button._file = f;
       property(button._name, 'textContent', displayName(f.name));
-      var known = thumbs[thumbKey(f)];
-      property(button._info, 'textContent', rowInfo(f, known && known.bounds));
+      property(button._info, 'textContent', rowInfo(f, thumbs[thumbKey(f)]));
       desired.push(button); keep[f.name] = true;
     });
     applyThumbs(); scheduleThumbs();

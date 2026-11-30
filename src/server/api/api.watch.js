@@ -82,6 +82,9 @@ const thumbnailPart = (meta) => {
       reduced[key] = preview[key];
     }
   });
+  if (preview.projection && preview.projection.rotary === 'A') {
+    reduced.projection = { rotary: 'A' };
+  }
   if (typeof preview.thumbnail !== 'string' && preview.image !== undefined) {
     reduced.image = preview.image;
   }

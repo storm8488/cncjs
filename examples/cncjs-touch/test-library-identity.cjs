@@ -104,6 +104,18 @@ async function library(options = {}) {
   reply(take(f, 'b.nc.cnctouch.json'), current('b.nc', FP2)); await flush(6);
   assert.match(row('b.nc')._info.textContent, /10 × 10 mm/);
 
+  // Both a stored thumbnail and an older image-only sidecar carry the unrolled A extent.
+  f = await library({ idle: true });
+  reply(take(f, 'a.nc.cnctouch.json'), current('a.nc', FP1)); await flush(); f.image().onload(); await flush();
+  for (const file of ['a.nc', 'b.nc']) {
+    const response = current(file, FP1), sidecar = JSON.parse(response.data);
+    sidecar.preview.bounds = [-10, -90, 90, 270];
+    sidecar.preview.projection = { rotary: 'A' };
+    if (file === 'a.nc') sidecar.preview.thumbnail = IMAGE;
+    reply(take(f, file + '.cnctouch.json'), { ...response, data: JSON.stringify(sidecar) }); await flush(6);
+    assert.match(row(file)._info.textContent, /^100 mm × 360° · /);
+  }
+
   // Upload: the sidecar carries the fingerprint and size the server reports for the bytes it wrote.
   f = await library();
   reply(take(f, 'a.nc.cnctouch.json'), current('a.nc', FP1)); await flush(); f.image().onload();
