@@ -886,8 +886,8 @@ body.ks-real.ks-ui #screen-jog .jog[data-held="true"],body.ks-real.ks-ui #screen
 .ks-ui #screen-files .library-detail>*{min-height:auto}
 .ks-ui #screen-files .library-detail>.library-image-wrap{min-height:64px}
 /* 1024 x 600: the label and the size/date line (also on the file's row) give their room to the
- * preview; the name keeps one line; the view choice stays on Suivi (one choice for both). */
-.ks-ui.t-compact #screen-files .library-eyebrow,.ks-ui.t-compact #screen-files #library-meta,.ks-ui.t-compact #screen-files .library-image-wrap .pv3d-views{display:none}
+ * preview; keep the view selector here for an unrolled A program. */
+.ks-ui.t-compact #screen-files .library-eyebrow,.ks-ui.t-compact #screen-files #library-meta,.ks-ui.t-compact #screen-files .library-image-wrap .pv3d-views:not([data-rotary="true"]){display:none}
 /* The preview's row keeps its 64 px (Agrandir, the view bar) in the regular layout too: with
  * large text the row shrank to 21 px and the image covered Favori / Ouvrir la fiche of the
  * project sheet below it (seen once a file is selected, audit 31 fixes). */

@@ -365,6 +365,10 @@
       r.overlays = compareOverlays(r.overlays);
     }
     if (!s.meta.path3d) { closeView(); show({ file: s.file, verdict: r.verdict, current: r.current, state: t('Aperçu sans parcours 3D : régénérez-le dans Fichiers.') }); return; }
+    // The unrolled path has a display scale in place of machine Y.
+    if (s.meta.projection && s.meta.projection.rotary === 'A') {
+      closeView(); show({ file: s.file, state: t('Placement machine indisponible pour l’axe A. Consultez la vue déroulée dans Fichiers.') }); return;
+    }
     s.last = r.overlays;
     if (s.handle) { var sig = JSON.stringify(r.overlays); if (sig !== s.sent) { s.handle.setOverlays(r.overlays); s.sent = sig; } }
     else if (canOpen()) {

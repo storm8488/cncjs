@@ -159,7 +159,7 @@
         var src=answer.src,note=answer.note;
         img.cncPreview=answer.preview;
         imageLoading=true;
-        img.onload=function(){if(id===request){imageLoading=false;img.hidden=false;if(note)set('home-image-status','textContent',note);$('home-image-status').hidden=!note;}};
+        img.onload=function(){if(id===request){imageLoading=false;img.hidden=false;if(note)set('home-image-status','textContent',note);$('home-image-status').hidden=!note;if(rotary(machine))rotaryNotice(machine);}};
         img.onerror=fail;img.src=src;
       }catch(_){fail();}
     };xhr.onerror=xhr.ontimeout=fail;xhr.send(JSON.stringify({file:file+'.cnctouch.json'}));
@@ -176,6 +176,15 @@
     return order.map(function(k){var c=counts[k];return (c.n>1?c.n+' × ':'')+uiLocale.t(UNKNOWN_TEXT[k]||'inconnue')+uiLocale.t(' (l. ')+c.line+(c.n>1?'…':'')+')';}).join(', ');
   }
   function samePreview(pv,c){return !!(pv&&c&&pv.file===c.name&&!(c.fingerprint&&pv.fingerprint&&!samePrint(c.fingerprint,pv.fingerprint)));}
+  function rotaryNotice(c){
+    var programA=rotary(c),notice=$('home-a-preview');
+    if(!notice&&!programA)return;
+    var img=$('home-job-image'),pv=img.cncPreview;
+    if(!notice){notice=document.createElement('p');notice.id='home-a-preview';notice.className='home-a-preview';img.parentNode.appendChild(notice);}
+    var unrolled=!img.hidden&&samePreview(pv,c)&&pv.projection&&pv.projection.rotary==='A';
+    set('home-a-preview','hidden',!programA);
+    set('home-a-preview','textContent',programA?uiLocale.t(unrolled?'Vue déroulée (axe A) · X et Z en millimètres, A en degrés':'Aperçu sans la rotation A'):'');
+  }
   function motionText(c,file,now){
     var ME=window.CNCMotionEstimate,img=$('home-job-image'),pv=img&&img.cncPreview;motionLeft=null;
     if(rotary(c))return '';
@@ -244,7 +253,7 @@
     var frameNode=$('home-work-frame');if(frameNode&&homeShown){var frame=c&&c.fresh&&c.operator&&/^G5[4-9]$/.test(String(c.operator.wcs||''))?' · '+c.operator.wcs:'';set('home-work-frame','textContent',frame);}
     if(homeShown){set('home-live-feed','textContent',feed===null?'—':number(feed)+(programA?'':' mm/min'));
     var feedLabel=$('home-live-feed')&&$('home-live-feed').parentNode,feedTitle=uiLocale.t(programA?'Avance rapportée':'Avance réelle');feedLabel=feedLabel&&feedLabel.querySelector?feedLabel.querySelector('small'):null;if(feedLabel&&feedLabel.textContent!==feedTitle)feedLabel.textContent=feedTitle;
-    var notice=$('home-a-preview');if(programA&&!notice){notice=document.createElement('p');notice.id='home-a-preview';notice.className='home-a-preview';$('home-job-image').parentNode.appendChild(notice);}if(notice){set('home-a-preview','hidden',!programA);set('home-a-preview','textContent',programA?uiLocale.t('Aperçu sans la rotation A'):'');}
+    rotaryNotice(c);
     set('home-live-spindle','textContent',rpm===null?'—':number(rpm)+(laser()?'':uiLocale.t(' tr/min')));}
     // Reprendre takes the primary place while the job is held; Démarrer otherwise.
     var held=!!(c&&c.workflow==='paused');

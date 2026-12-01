@@ -1,3 +1,4 @@
+/* global globalThis */
 /* Adapted concept: cncjs-shopfloor-tablet toolpath-displayer.js (MIT).
  * A DOM marker replaces canvas patch restoration: the cached image is untouched.
  * See THIRD-PARTY-NOTICES.md for attribution. */
@@ -6,7 +7,8 @@
   // Version 1: the stored XY image. Version 2: a fixed 3D view (preview-3d.js), an affine
   // matrix of the image; Z is then needed, unless the view ignores it (top view).
   function project(meta,point){
-    if(!meta||meta.width!==960||meta.height!==540||meta.units!=='mm'||meta.wcs!=='G54')return null;
+    if(!meta||meta.width!==960||meta.height!==540||meta.units!=='mm')return null;
+    if(meta.wcs!=='G54'&&!(meta.version===2&&meta.rotary==='A'&&/^G5[5-9]$/.test(meta.wcs)))return null;
     if(!point||typeof point.x!=='number'||typeof point.y!=='number'||!isFinite(point.x)||!isFinite(point.y))return null;
     var x,y;
     if(meta.version===2){
@@ -128,6 +130,8 @@
     function noMarker(message){marker.hidden=true;var text=message+trailLabel;if(note.textContent!==text)note.textContent=text;}
     // In an alarm Grbl may have lost the position: no blue point, the note says so (display only).
     if(!simulation&&/^alarm/i.test(String(s.activeState||''))){noMarker(t('Alarme : position non garantie.'));return;}
+    // The reported Y cannot place the tool on the unrolled A axis.
+    if(projection.rotary){noMarker(t('Position outil : vue déroulée (axe A), point non placé.'));return;}
     var point;
     if(simulation){
       if(s.wcs!=='G54'){noMarker(t('Position fictive : aperçu limité au repère G54.'));return;}
@@ -138,8 +142,6 @@
       if(!w||w.x===undefined||w.y===undefined){noMarker(t('Position outil inconnue.'));return;}
       point={x:typeof w.x==='string'&&w.x.trim()!==''?Number(w.x):w.x,y:typeof w.y==='string'&&w.y.trim()!==''?Number(w.y):w.y,z:typeof w.z==='string'&&w.z.trim()!==''?Number(w.z):w.z};
     }
-    // An unrolled view (axis A) has A, not Y, upwards: the reported Y would be misplaced.
-    if(projection.rotary){noMarker(t('Position outil : vue déroulée (axe A), point non placé.'));return;}
     var pixel=project(projection,point);
     if(!pixel){noMarker(t('Position outil hors aperçu ou projection invalide.'));return;}
     var left=(box.left+(box.width-width)/2)+'px',top=(box.top+(box.height-height)/2)+'px',move='translate('+(pixel.x*width)+'px,'+(pixel.y*height)+'px) translate(-50%,-50%)';

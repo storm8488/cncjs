@@ -34,7 +34,7 @@ function setup(options = {}) {
   const metrics = { inputBytes: 0, geometryBytes: 0, outstanding: 0, peak: 0, transfers: 0, responseBlobs: 0 };
   class BrowserWorker {
     constructor(url) {
-      assert.match(url, /library-preview-worker\.js\?v=v3a$/);
+      assert.match(url, /library-preview-worker\.js\?v=v3b$/);
       if (options.constructorFailure) throw Error('CSP denied');
       this.terminated = false;
       this.thread = new Worker(harness, { eval: true, workerData: { directory: path.join(__dirname, 'touch'), readerMode: options.readerMode } });
@@ -156,12 +156,45 @@ async function run() {
   const no3d = setup({ noWorker: true, no3d: true }), plainDepth = await no3d.render(depthCode);
   assert.equal(plainDepth.path3d, undefined); assert.equal(plainDepth.segments, depthResult.segments); no3d.clean();
 
+  // A stays modal between words. Both parsers deliver the same flat relief at
+  // 100 mm / 360 degrees, while the 2D extent and trail keep their degrees.
+  const rotaryCode = 'G21 G90\nG0A-90Z5\nG1X100Z-2\nG91A180\nA180\nG90X0\nM2';
+  const rotaryWorker = setup(), rotary = await rotaryWorker.render(rotaryCode);
+  const relief = T3.decode(rotary.path3d);
+  assert.equal(rotary.projection.rotary, 'A'); assert.deepEqual(Array.from(rotary.bounds), [0, -90, 100, 270]);
+  assert.equal(relief.aScale, 100 / 360);
+  assert.deepEqual(Array.from(rotary.trail.slice(-3)), [7, 0, 270]);
+  assert.deepEqual(Array.from(relief.positions), [0, 0, 0, 0, -25, 5, 100, -25, -2, 100, 25, -2, 100, 75, -2, 0, 75, -2]);
+  assert.deepEqual(Array.from(relief.rapid), [1, 1, 0, 0, 0, 0]); rotaryWorker.clean();
+  const rotaryLocal = setup({ noWorker: true }), fallbackRelief = await rotaryLocal.render(rotaryCode);
+  assert.equal(JSON.stringify(fallbackRelief.path3d), JSON.stringify(rotary.path3d)); rotaryLocal.clean();
+  const noX = setup(), turn = await noX.render('G0A-10\nG91 G1A30Z-2');
+  assert.deepEqual(Array.from(T3.decode(turn.path3d).positions), [0, 0, 0, 0, -10, 0, 0, 20, -2], 'one mm per degree without X travel'); noX.clean();
+  const noA = setup(), indexed = await noA.render('G0A0\nG1X10');
+  assert.equal(indexed.path3d.aScale, 1, 'one mm per degree without angular travel'); noA.clean();
+  const xyWorker = setup(), xy = await xyWorker.render(rotaryCode.replace(/A/g, 'Y'));
+  assert.equal(xy.projection.rotary, undefined); assert.deepEqual(Array.from(xy.path3d.bounds), [0, -90, -2, 100, 270, 5]);
+  assert.equal(xy.path3d.data, 'AAAAAQCf/gqQTgXAmgwAr20CAMD8FQACAMD8FQACv5oMAAAC', 'original XYZ path bytes'); xyWorker.clean();
+  const otherOffset = setup(), xyG55 = await otherOffset.render('G55\nG1X2Y8');
+  assert.equal(xyG55.path3d, undefined, 'existing G54 restriction for Cartesian 3D'); otherOffset.clean();
+
+  // Vectric-style raster, built in a real worker with no 3D module in the page.
+  const raster = 'G1A0.459Z-0.139\nG1X50.000Z-0.200\nG1A0Z-0.139\nG1X0Z-0.200\n'.repeat(50000);
+  const dense = setup({ forbidUIParse: true, no3d: true, noRecord: true });
+  const large = await dense.renderResponse(new Blob([JSON.stringify({ data: raster })]));
+  assert.equal(large.path3d.moves, 200000); assert(large.path3d.decimated);
+  assert(large.path3d.count <= T3.MAX_POINTS); assert.equal(dense.metrics.responseBlobs, 1);
+  assert(dense.metrics.peak > 0 && dense.metrics.peak <= 4); assert(dense.metrics.geometryBytes <= 2048 * 6 * 8); dense.clean();
+
   // Exact UTF-16 transfer across block boundaries, including non-ASCII comments.
   const unicode = ';é😀' + 'x'.repeat(7000) + '\n';
   const chunked = setup({ noRecord: true });
   const unicodeResult = await chunked.render(unicode.repeat(15) + 'G1 X42');
   assert.equal(unicodeResult.segments, 1); assert(chunked.metrics.transfers > 1); chunked.clean();
 
+  for (const code of ['G1A90\nY3', 'G3X10I5\nG1A90']) {
+    const invalid = setup(); await assert.rejects(invalid.render(code), /Y ou arc G2\/G3 avec l’axe A/); invalid.clean();
+  }
   for (const code of ['G2 X10 R1', 'G1 X1 X2', 'G1 X1\n(unclosed', ';nothing']) {
     const invalid = setup(); await assert.rejects(invalid.render(code)); invalid.clean();
   }
