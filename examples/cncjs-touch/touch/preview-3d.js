@@ -14,9 +14,12 @@
   var VIEWS = ['2d', 'iso', 'front', 'side', 'top', 'laser'];
   var LABELS = { '2d': '2D', iso: t('Iso'), front: t('Face'), side: t('Côté'), top: t('Dessus'), laser: t('Laser') };
   var TITLES = { '2d': t('Aperçu 2D enregistré'), iso: t('Vue isométrique'), front: t('Vue de face (XZ)'), side: t('Vue de côté (YZ)'), top: t('Vue de dessus (XY)'), laser: t('Vue laser (XY, consigne S)') };
+  var ROTARY_TITLES = { '2d': t('Aperçu déroulé (X, A°)'), side: t('Vue de côté (A°, Z)'), top: t('Vue de dessus (X, A°)') };
+  function rotary(meta) { return !!(meta && meta.projection && meta.projection.rotary === 'A'); }
+  function title(v, meta) { return (rotary(meta) && ROTARY_TITLES[v]) || TITLES[v] || ''; }
   var source = document.currentScript && document.currentScript.src;
   var base = source ? source.split(/[?#]/)[0].replace(/[^/]*$/, '') : '';
-  var workerURL = base + 'preview-3d-worker.js?v=v3a';
+  var workerURL = base + 'preview-3d-worker.js?v=v3b';
   var view = '2d', hosts = [], cache = [], queue = [], active = null, idle = null, nextId = 0;
   var worker = null, workerState = 'none', startup = null;
   // v2 owns a visible scene only. Keep the v1 RT/Eco/laser scheduling unchanged.
@@ -107,9 +110,16 @@
   // A laser machine has the laser view only; the CNC choice is kept for when the type goes back to CNC.
   function current() { if (laserMachine()) return 'laser'; return view === 'laser' ? '2d' : view; }
   function buttons(host) {
-    var v = current();
+    var v = current(), turned = rotary(host.meta);
+    if (turned !== host.rotary) {
+      host.rotary = turned;
+      host.bar.setAttribute('data-rotary', String(turned));
+      host.img.alt = turned ? t('Vue déroulée (axe A) · X et Z en millimètres, A en degrés') : host.alt;
+    }
     host.buttons.forEach(function (b) {
       var name = b.getAttribute('data-view'), on = String(name === v);
+      var label = title(name, host.meta);
+      if (b.title !== label) { b.title = label; b.setAttribute('aria-label', label); }
       if (b.getAttribute('aria-pressed') !== on) b.setAttribute('aria-pressed', on);
       var hide = laserMachine() ? name !== 'laser' : name === 'laser';
       if (b.hidden !== hide) b.hidden = hide;
@@ -134,6 +144,8 @@
   }
   function inlineMode(host) {
     if (v2() && (!v2Ready() || fixedQuality())) return false;
+    // The free scene assumes Cartesian millimetres for stock, inspection and live tool position.
+    if (rotary(host.meta)) return false;
     if (laserMachine() || !performance() || !host.base || !keyOf(host.meta)) return false;
     if (host.img.id === 'home-job-image' && jobBusy && !liveAllowed(host)) return false;
     return host.failedKey !== keyOf(host.meta);
@@ -187,7 +199,7 @@
     closeInline(host);
     // A v2 GPU failure keeps the existing fixed image in exactly the same host;
     // do not start the v1 fixed-view worker as a second renderer in this session.
-    if (v2()) { show(host, host.base, null); return; }
+    if (v2() && (!rotary(meta) || laserMachine())) { show(host, host.base, null); return; }
     if (view === '2d') { show(host, host.base, null); status(host, ''); return; }
     if (view === 'laser') { laser(host); return; }
     // No 3D path (old preview) or no fingerprint (older or unverified sidecar): the 2D image stays.
@@ -257,6 +269,7 @@
   var freeOpen = null;
   function openFree(host) {
     var P = profile(), meta = host.meta;
+    if (rotary(meta)) return;
     if (v2() && (!v2Ready() || !visible(host) || fixedQuality())) return;
     if (!performance()) { status(host, t('Vue 3D libre : profil Performance requis (Réglages).')); buttons(host); return; }
     if (!keyOf(meta)) { status(host, t('Vues 3D indisponibles pour cet ancien aperçu : régénérez-le dans Fichiers.')); return; }
@@ -377,7 +390,10 @@
   function observe(host) {
     visibility(host);
     var src = host.img.getAttribute('src') || '';
-    if (src === host.shown) return;
+    if (src === host.shown) {
+      // Regenerating an unrolled preview can add a 3D path without changing its stored PNG.
+      if (src !== host.base || host.meta === host.img.cncPreview || !rotary(host.meta) && !rotary(host.img.cncPreview)) return;
+    }
     host.base = src && !/^blob:/.test(src) ? src : '';
     host.meta = host.base ? host.img.cncPreview || null : null;
     host.shown = host.base; host.img.cncView = null;
@@ -432,7 +448,7 @@
     if (active || !queue.length || !queue[0].urgent && document.hidden) return;
     var job = active = queue.shift();
     job.id = ++nextId;
-    var options = { title: TITLES[job.view], locale: uiLocale.locale, zBounds: job.meta.zBounds };
+    var options = { title: title(job.view, job.meta), locale: uiLocale.locale, zBounds: job.meta.zBounds };
     if (workerState === 'ready') worker.postMessage({ type: 'render', id: job.id, key: job.entry.key, view: job.view, path: job.meta.path3d, options: options });
     else inPage(job, options);
   }
@@ -504,7 +520,7 @@
     if (!img || !img.parentNode) return;
     var box = img.parentNode, bar = document.createElement('div'), note = document.createElement('p');
     bar.className = 't-seg pv3d-views'; bar.setAttribute('role', 'group'); bar.setAttribute('aria-label', t('Vue de l’aperçu'));
-    var host = { img: img, bar: bar, status: note, buttons: [], base: '', meta: null, shown: null, key: '', free: null };
+    var host = { img: img, bar: bar, status: note, buttons: [], base: '', meta: null, shown: null, key: '', free: null, alt: img.alt, rotary: false };
     VIEWS.forEach(function (v) {
       var b = document.createElement('button');
       b.type = 'button'; b.className = 'pv3d-view'; b.setAttribute('data-view', v); b.setAttribute('aria-pressed', 'false');
@@ -584,6 +600,6 @@
     });
   }
   gpuApply(); gpuSchedule();
-  root.cncPreviewViews = { view: current, choose: choose, openFree: function (imageId) { var h = hosts.filter(function (x) { return x.img.id === imageId; })[0]; if (h) openFree(h); }, title: function (v) { return TITLES[v] || ''; },
+  root.cncPreviewViews = { view: current, choose: choose, openFree: function (imageId) { var h = hosts.filter(function (x) { return x.img.id === imageId; })[0]; if (h) openFree(h); }, title: title,
     state: function () { return { worker: workerState, active: active ? active.view + (active.urgent ? '!' : '') : null, idle: idle !== null, queue: queue.map(function (j) { return j.entry.file + ':' + j.view + (j.urgent ? '!' : ''); }) }; }, cached: function () { return cache.map(function (e) { return { key: e.key, file: e.file, views: Object.keys(e.views), failed: e.failed }; }); } };
 })(typeof window !== 'undefined' ? window : this);

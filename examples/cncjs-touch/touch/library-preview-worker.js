@@ -4,7 +4,7 @@
   'use strict';
   // motion-estimate.js is used as a library here (its worker-capable neighbours check this flag).
   self.CNCAsLibrary = true;
-  importScripts('toolpath-3d.js?v=v3a', 'library-preview.js?v=v3a', 'motion-estimate.js?v=v3a');
+  importScripts('toolpath-3d.js?v=v3b', 'library-preview.js?v=v3b', 'motion-estimate.js?v=v3b');
   // Floats per segment: x, y, xx, yy, mode, deepest Z of the segment.
   var job = null, maxText = 20 * 1048576, blockSize = 2048, stride = 6;
   // Geometry blocks in flight before parsing pauses: parsing and drawing overlap
@@ -57,7 +57,7 @@
       send('bounds', { result: result });
       // The simplified 3D path is built during the drawing pass, once the extent is known.
       var z = result.zBounds || [0, 0], b = result.bounds;
-      var builder = self.CNCToolpath3D.createBuilder({ bounds: [b[0], b[1], z[0], b[2], b[3], z[1]] });
+      var builder = self.CNCToolpath3D.createBuilder({ bounds: [b[0], b[1], z[0], b[2], b[3], z[1]], rotary: result.rotary, wcs: result.wcs });
       return self.CNCLibraryPreview.scan(state.text, function (x, y, xx, yy, mode, z0, z1) {
         data[used++] = x; data[used++] = y; data[used++] = xx; data[used++] = yy; data[used++] = mode; data[used++] = Math.min(z0, z1);
         if (used === data.length) flush();

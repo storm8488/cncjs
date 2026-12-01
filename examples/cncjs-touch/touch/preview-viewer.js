@@ -38,8 +38,10 @@
     focusReturn=document.activeElement;source={naturalWidth:img.naturalWidth,naturalHeight:img.naturalHeight};zoom=1;x=0;y=0;drag=null;
     $('preview-viewer-file').textContent=name;
     // A 3D view shown in place of the 2D image (preview-3d.js) gives its own title.
-    var view=img.cncView&&img.cncView.src===img.getAttribute('src')&&window.cncPreviewViews?window.cncPreviewViews.title(img.cncView.view):'';
-    $('preview-viewer-title').textContent=view||uiLocale.t('Aperçu XY');
+    var meta=img.cncPreview,rotary=meta&&meta.projection&&meta.projection.rotary==='A';
+    var view=img.cncView&&img.cncView.src===img.getAttribute('src')?img.cncView.view:rotary?'2d':'';
+    $('preview-viewer-title').textContent=(view&&window.cncPreviewViews&&window.cncPreviewViews.title(view,meta))||uiLocale.t('Aperçu XY');
+    image.alt=rotary?uiLocale.t('Vue déroulée (axe A) · X et Z en millimètres, A en degrés'):uiLocale.t('Parcours XY agrandi');
     // Pause / Arrêter of the strip stay usable over the viewer (strip-guard.js, U5): it starts
     // below the strip; without the guard the page is inert and the viewer's own Arrêter remains.
     if(typeof background==='function')background();

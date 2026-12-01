@@ -5,22 +5,22 @@
 const assert = require('node:assert/strict');
 const fs = require('node:fs'), path = require('node:path'), vm = require('node:vm'), crypto = require('node:crypto');
 const T3 = require('./touch/toolpath-3d.js');
-global.self = { CNCToolpath3D: T3 };
-const { scan } = require('./touch/library-preview.js');
+const { project } = require('./touch/tool-position.js');
+global.window = { CNCToolpath3D: T3 };
+const { render } = require('./touch/library-preview.js');
 const dir = path.join(__dirname, 'touch');
 const tick = (ms = 0) => new Promise(resolve => setTimeout(resolve, ms));
 
 // A stored preview as the sidecar carries it: the 3D path, the Z extent and the
 // fingerprint of the program it was drawn from (set by the server at upload).
 async function pathOf(code) {
-  const first = await scan(code), z = first.zBounds, b = first.bounds;
-  const builder = T3.createBuilder({ bounds: [b[0], b[1], z[0], b[2], b[3], z[1]] });
-  await scan(code, null, null, null, null, builder.move);
-  return { path3d: builder.finish(first.lines), zBounds: z, fingerprint: 'sha256:' + crypto.createHash('sha256').update(code).digest('hex') };
+  const canvas = { getContext: () => fakeContext({ strokes: 0, texts: [] }), toDataURL: () => 'data:image/png;base64,AAAA' };
+  const preview = await render(code, canvas);
+  return Object.assign(preview, { fingerprint: 'sha256:' + crypto.createHash('sha256').update(code).digest('hex') });
 }
 function fakeContext(log) {
   return { fillRect() {}, beginPath() {}, moveTo() {}, lineTo() {}, closePath() {}, fill() {}, arc() {}, setLineDash() {},
-    stroke() { log.strokes++; }, fillText(text) { log.texts.push(text); } };
+    stroke() { log.strokes++; if (log.colours) log.colours.add(this.strokeStyle); }, fillText(text) { log.texts.push(text); } };
 }
 
 function page(options = {}) {
@@ -56,10 +56,14 @@ function page(options = {}) {
     CNCToolpath3D: T3, cncI18n: { t: s => s, html: s => s, locale: 'fr-FR' }, setTimeout, clearTimeout, Date
   };
   if (options.profile) { window.cncProfile = options.profile; window.addEventListener = (name, fn) => { (winListeners[name] = winListeners[name] || []).push(fn); }; }
+  if (options.v2) {
+    window.cncV2 = { gate: () => true };
+    window.requestAnimationFrame = fn => setTimeout(fn, 0); window.cancelAnimationFrame = clearTimeout;
+  }
   const winListeners = {};
   if (options.worker) window.Worker = class {
     constructor(url) {
-      assert.match(url, /^http:\/\/tablet\/touch\/preview-3d-worker\.js\?v=v3a$/);
+      assert.match(url, /^http:\/\/tablet\/touch\/preview-3d-worker\.js\?v=v3b$/);
       log.workers.push(this);
       const outer = this, context = {
         setTimeout, Date, Math, Promise, Error, Float64Array, Uint8Array, Int16Array,
@@ -97,6 +101,40 @@ function page(options = {}) {
   const pocket = await pathOf('G21 G90\nG0 Z5\nG0 X10 Y10\nG1 Z-1 F100\nG1 X50\nG1 Y30\nG1 Z-2\nG1 X10\nG0 Z5\nM2');
   const other = await pathOf('G21 G90\nG0 X0 Y0\nG1 Z-0.5 F100\nG2 X0 Y0 I8 J0\nG0 Z3\nM2');
   const third = await pathOf('G21 G90\nG0 X0 Y0\nG1 Z-1 F100\nG1 X20\nG1 Y15\nG0 Z3\nM2');
+
+  // Both screens use the same fixed rotary views. Check the drawn labels and
+  // project the raw degree trail through the exact projection returned by each renderer.
+  const rotary = await pathOf('G21 G90 G55\nG0 Z5\nG1X100A360Z-2\nX0\nM2');
+  for (const options of [{ worker: true, v2: true, profile: { performance: () => 'performance', kind: () => 'cnc' } }, {}]) {
+    const q = page(options);
+    q.show(q.files, 'rot.nc', rotary); q.show(q.home, 'rot.nc', rotary); await q.settle();
+    for (const view of T3.VIEWS) {
+      q.log.texts.length = 0; q.log.colours = new Set();
+      const tab = q.button(q.files, view);
+      assert(!q.bar(q.files).hidden && !tab.hidden && !tab.disabled);
+      if (view === 'side' || view === 'top') assert.match(tab.title, /A.*°/);
+      tab.click(); await q.settle();
+      assert.equal(q.files.cncView.view, view); assert.equal(q.home.cncView.view, view);
+      assert.equal(q.files.cncView.projection.rotary, 'A'); assert.equal(q.files.cncView.projection.wcs, 'G55'); assert.equal(q.home.src, q.files.src);
+      assert(q.log.colours.has(T3.colours.rapid) && q.log.colours.has(T3.colours.depth.at(-1)), 'rapid and deepest cut colours');
+      assert(q.log.texts.some(label => /^A.*°/.test(label)), view + ': triad identifies angular axis');
+      assert(!q.log.texts.includes('Y'), view + ': no linear Y label');
+      if (view === 'side') assert(q.log.texts.some(label => /^\d.*°/.test(label)), 'side ruler in degrees');
+      if (view === 'top') {
+        const m = q.home.cncView.projection.matrix, start = T3.apply(m, 0, 0, 0), end = T3.apply(m, 100, 360, -2);
+        assert(Math.abs((end[0] - start[0]) + (end[1] - start[1])) < 1e-8, '100 mm by 360 degrees draws a square');
+        const trail = project(q.home.cncView.projection, { x: 100, y: 360, z: -2 });
+        assert(Math.abs(trail.x * 960 - end[0]) < 1e-8 && Math.abs(trail.y * 540 - end[1]) < 1e-8, 'G55 trail uses raw degrees');
+      }
+    }
+    // A previous sidecar has only the unrolled PNG. Its fingerprint may
+    // match a cached view, but a missing path still calls for regeneration.
+    q.show(q.home, 'old-rot.nc', { fingerprint: rotary.fingerprint, projection: rotary.projection }); await q.settle();
+    assert.equal(q.home.cncView, null); assert.match(q.home.src, /^data:/);
+    assert.match(q.status(q.home).textContent, /régénérez-le dans Fichiers/);
+    q.show(q.home, 'old-rot.nc', rotary); await q.settle();
+    assert.equal(q.home.cncView.view, 'top', 'regenerating the same PNG attaches its new rotary path');
+  }
 
   // A laser machine has the laser view only (no 2D, fixed or free 3D views); back to CNC, the remembered choice returns.
   {
@@ -191,7 +229,6 @@ function page(options = {}) {
   assert.match(p.status(p.files).textContent, /encodage refusé/); assert.match(p.files.src, /^data:/);
   // Tool marker and trail (tool-position.js): the projection of a 3D view (version 2) needs Z,
   // except for a view that ignores it; the 2D projection (version 1) is unchanged.
-  const { project } = require('./touch/tool-position.js');
   const box = [0, 0, -3, 90, 50, 5];
   for (const view of T3.VIEWS) {
     const proj = T3.projection(view, box), q = T3.apply(proj.matrix, 40, 20, -2), r = project(proj, { x: 40, y: 20, z: -2 });

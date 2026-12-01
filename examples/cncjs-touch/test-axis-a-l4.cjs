@@ -20,7 +20,7 @@ const texts = {
 const reasons = ['expression','directive','axis','home','system','wordSpace','syntax','unsupported','duplicate','modal','motion','units','distance','feedMode','feed','yWithA','yAfterA','afterEnd','wcs','offset','travel','softLimits','initialRange','range'];
 function fixture(language) {
   const q = page(language); q.window.cncJobControls.dispose();
-  q.run('i18n-messages-machine.js'); q.run('i18n.js'); q.run('refus.js');
+  q.run('i18n-messages-machine.js'); q.run('i18n-messages-viz.js'); q.run('i18n.js'); q.run('refus.js');
   const dispatch = q.window.dispatchEvent;
   q.window.dispatchEvent = event => { if (event.type === 'cnc-job-status' && !event.detail.machine) return; return dispatch(event); };
   q.window.cncProfile.kind = () => 'cnc'; q.window.cncProfile.performance = () => 'eco';
@@ -71,8 +71,11 @@ function fixture(language) {
     ok(q.node('home-live').textContent.startsWith(expected.feed)); ok(!q.node('home-live-feed').textContent.includes('mm/min'));
     ok(!q.node('t-feed').textContent.includes('mm/min')); eq(q.node('t-feed').previousSibling.textContent, expected.feed);
     eq(q.node('home-live-feed').parentNode.querySelector('small').textContent, expected.feed);
+    const img = q.node('home-job-image');
+    img.hidden = false; img.cncPreview = { file: machine().name, projection: { rotary: 'A' } };
     q.send({ axisA: { state: 'available' }, programCheck: program('wrapped'), total: 12, received: 6, workflow: 'paused', canStart: false, jobProgress: { durationSeconds: null } });
     eq(q.node('home-job-percent').textContent, '50 %');
+    eq(q.node('home-a-preview').textContent, q.window.cncI18n.t('Vue déroulée (axe A) · X et Z en millimètres, A en degrés'));
     for (const workflow of ['running','paused','idle']) {
       q.send({ axisA: { state: 'unknown', aLost: true }, programCheck: program('wrapped'), total: 12, received: 6, workflow, canStart: false });
       eq(q.node('home-job-ready').textContent, q.window.cncI18n.format('ETOUCH_START_ROTARY_LOST', {}), 'A loss stays visible after the stop');

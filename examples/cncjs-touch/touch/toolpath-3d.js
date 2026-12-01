@@ -38,9 +38,18 @@
   // decides: nothing is allocated per move (measured on the Tegra: the 3D path was a
   // third of the worker's second pass with JS arrays).
   // options: bounds [xmin, ymin, zmin, xmax, ymax, zmax] of the whole program, maxPoints.
+  // With rotary, bounds and incoming moves use A degrees in place of Y. Scale
+  // that axis before simplification so its tolerance is in drawing millimetres.
   function createBuilder(options) {
     options = options || {};
     var b = Array.isArray(options.bounds) && options.bounds.length === 6 && options.bounds.every(isFinite) ? options.bounds : null;
+    var aScale = options.rotary ? 1 : 0;
+    if (aScale && b) {
+      var xSpan = b[3] - b[0], aSpan = b[4] - b[1];
+      if (xSpan > 0 && aSpan > 0) aScale = xSpan / aSpan;
+      if (!(aScale > 0) || !isFinite(aScale)) throw new Error('coordonnées hors plage');
+      b = b.slice(); b[1] *= aScale; b[4] *= aScale;
+    }
     var max = options.maxPoints > 1 ? Math.floor(options.maxPoints) : MAX_POINTS, limit = Math.max(2, Math.floor(max * 0.8));
     var k = b ? zScale(b) : 1;
     var diagonal = b ? Math.sqrt(Math.pow(b[3] - b[0], 2) + Math.pow(b[4] - b[1], 2) + Math.pow((b[5] - b[2]) * k, 2)) : 0;
@@ -91,6 +100,7 @@
     return {
       // One move of the program, from (ax, ay, az) to (bx, by, bz). mode 0 = G0.
       move: function (ax, ay, az, bx, by, bz, mode, line) {
+        if (aScale) { ay *= aScale; by *= aScale; }
         if (!input++) add(ax, ay, az, 1, 0);
         add(bx, by, bz, mode === 0 ? 1 : 0, line);
         if (n >= limit) reduce();
@@ -99,9 +109,11 @@
         flush();
         if (n > max) reduce();
         var f = view();
-        return { version: 1, format: 'delta-varint-base64', quantum: 1 / QUANTUM, units: 'mm', wcs: 'G54',
+        var path = { version: 1, format: 'delta-varint-base64', quantum: 1 / QUANTUM, units: 'mm', wcs: (aScale && options.wcs) || 'G54',
           count: n, moves: input, tolerance: Math.round(tolerance * QUANTUM) / QUANTUM, simplified: simplified || n < input + 1, decimated: decimated,
           zScale: k, bounds: b ? b.slice() : boundsOf(f), lines: typeof totalLines === 'number' ? totalLines : (n ? L[n - 1] : 0), data: encode(f) };
+        if (aScale) path.aScale = aScale;
+        return path;
       }
     };
   }
@@ -183,7 +195,12 @@
       if (px > bounds[3]) bounds[3] = px; if (py > bounds[4]) bounds[4] = py; if (pz > bounds[5]) bounds[5] = pz;
     }
     if (used !== bytes.length) throw new Error('parcours 3D illisible');
-    return { count: n, positions: positions, rapid: rapid, lines: lines, bounds: bounds };
+    var decoded = { count: n, positions: positions, rapid: rapid, lines: lines, bounds: bounds };
+    if (path.aScale !== undefined) {
+      if (typeof path.aScale !== 'number' || !(path.aScale > 0) || !isFinite(path.aScale)) throw new Error('parcours 3D illisible');
+      decoded.aScale = path.aScale; decoded.wcs = path.wcs;
+    }
+    return decoded;
   }
 
   // Screen right and up of each world axis: [rx, ry, rz, ux, uy, uz].
@@ -254,6 +271,12 @@
     var b = path.bounds.slice(), zb = options.zBounds;
     if (Array.isArray(zb) && zb.length === 2 && isFinite(zb[0]) && isFinite(zb[1])) { b[2] = Math.min(b[2], zb[0]); b[5] = Math.max(b[5], zb[1]); }
     var proj = projection(view, b, view === 'top' ? 1 : zScale(b)), m = proj.matrix, P = path.positions, R = path.rapid, n = path.count, i = 1, started = false;
+    if (path.aScale) {
+      // Draw the stored points in mm with m. The progress trail applies the
+      // returned matrix to the original X (mm), A (degrees), Z (mm) samples.
+      proj.rotary = 'A'; proj.wcs = path.wcs; proj.matrix = m.slice();
+      proj.matrix[1] *= path.aScale; proj.matrix[5] *= path.aScale;
+    }
     var locale = options.locale, zmin = b[2];
     function point(j) { return apply(m, P[j * 3], P[j * 3 + 1], P[j * 3 + 2]); }
     function dashed(on) { if (typeof ctx.setLineDash === 'function') ctx.setLineDash(on ? [6, 5] : []); }
@@ -283,7 +306,7 @@
       if (typeof ctx.fillText === 'function') { ctx.font = 'bold 17px sans-serif'; ctx.textBaseline = 'bottom'; text('Z0', label[0] + 6, label[1] - 4, '#8ecbff'); }
     }
     function triad() {
-      var ox = 62, oy = 498, axes = [['X', 1, 0, 0, '#ff7a7a'], ['Y', 0, 1, 0, '#5fe39a'], ['Z', 0, 0, 1, '#7cbcff']];
+      var ox = 62, oy = 498, axes = [['X', 1, 0, 0, '#ff7a7a'], [path.aScale ? 'A (°)' : 'Y', 0, 1, 0, '#5fe39a'], ['Z', 0, 0, 1, '#7cbcff']];
       ctx.globalAlpha = 1; ctx.lineWidth = 3; ctx.font = 'bold 17px sans-serif'; ctx.textBaseline = 'middle';
       axes.forEach(function (axis) {
         var dx = m[0] * axis[1] + m[1] * axis[2] + m[2] * axis[3], dy = m[4] * axis[1] + m[5] * axis[2] + m[6] * axis[3], len = Math.sqrt(dx * dx + dy * dy);
@@ -299,17 +322,20 @@
       });
     }
     function scaleBar() {
-      // Along the projected X axis (Y for the side view): its length in mm is exact on that axis.
+      // The side view measures Y (mm) or the unrolled A (degrees); the others measure X.
       var ax = view === 'side' ? [m[1], m[5]] : [m[0], m[4]], perMm = Math.sqrt(ax[0] * ax[0] + ax[1] * ax[1]);
-      var mm = niceLength(130 / perMm); if (!mm) return;
-      var ux = ax[0] / perMm, uy = ax[1] / perMm, len = mm * perMm, ex = 912, ey = 512, sx = ex - ux * len, sy = ey - uy * len;
+      var degrees = view === 'side' && path.aScale, perUnit = degrees ? perMm * path.aScale : perMm;
+      var value = niceLength(130 / perUnit); if (!value) return;
+      var ux = ax[0] / perMm, uy = ax[1] / perMm, len = value * perUnit, ex = 912, ey = 512, sx = ex - ux * len, sy = ey - uy * len;
       ctx.globalAlpha = 1; ctx.strokeStyle = '#eef3f6'; ctx.lineWidth = 2;
       ctx.beginPath(); ctx.moveTo(sx, sy); ctx.lineTo(ex, ey);
       ctx.moveTo(sx - uy * 5, sy + ux * 5); ctx.lineTo(sx + uy * 5, sy - ux * 5);
       ctx.moveTo(ex - uy * 5, ey + ux * 5); ctx.lineTo(ex + uy * 5, ey - ux * 5); ctx.stroke();
       if (typeof ctx.fillText === 'function') {
         ctx.font = '17px sans-serif'; ctx.textBaseline = 'bottom';
-        text(format(mm, locale, mm < 1 ? (mm < 0.1 ? 2 : 1) : 0) + ' mm' + (proj.zScale > 1 ? ' · Z ×' + proj.zScale : ''), ex, Math.min(ey, sy) - 8, '#eef3f6', 'right');
+        var digits = value < 1 ? (value < 0.1 ? 2 : 1) : 0;
+        if (degrees && value < 0.01) digits = Math.min(20, Math.ceil(-Math.log(value) / Math.LN10));
+        text(format(value, locale, digits) + (degrees ? '°' : ' mm') + (proj.zScale > 1 ? ' · Z ×' + proj.zScale : ''), ex, Math.min(ey, sy) - 8, '#eef3f6', 'right');
       }
     }
     return {

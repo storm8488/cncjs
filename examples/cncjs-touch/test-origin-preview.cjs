@@ -351,6 +351,11 @@ if (require.main === module) (async () => {
     w.cncDashboardView._setPreview({ ...meta, path3d: null });
     p.status(machine(-350, -250, 0, 0)); await p.flush();
     assert.equal(shown(p, 'op-state'), 'Aperçu sans parcours 3D : régénérez-le dans Fichiers.'); assert(nodeOf(p, 'op-view').hidden); assert.equal(shown(p,'op-verdict'),'');
+    // Display-scaled A coordinates are never overlaid on the machine placement.
+    w.cncDashboardView._setPreview({ ...meta, projection: { ...meta.projection, rotary: 'A' } });
+    w.dispatchEvent(new w.CustomEvent('cnc-library-preview-updated', {})); await p.flush();
+    assert.equal(p.opened.length, 2); assert(nodeOf(p, 'op-view').hidden);
+    assert.equal(shown(p, 'op-state'), 'Placement machine indisponible pour l’axe A. Consultez la vue déroulée dans Fichiers.');
     // The preview regenerated: read again on cnc-library-preview-updated, the view opens.
     w.cncDashboardView._setPreview(meta); w.dispatchEvent(new w.CustomEvent('cnc-library-preview-updated', {})); await p.flush();
     assert.equal(p.opened.length, 3); assert.equal(shown(p, 'op-state'), '');

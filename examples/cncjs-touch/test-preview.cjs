@@ -132,15 +132,15 @@ const {scan, render} = require('./touch/library-preview.js');
     // G28 without axis words in a program that turns A: A lost too, drawn again once A is given.
     r = await scan('G21 G90\nG0 Z5 A10\nG1 X5 F100\nG28\nG0 X0 Y0 Z5\nG1 X9\nG0 A20\nG1 X1');
     assert.equal(r.returns, true); assert.equal(r.count, 3, "G0 A10, G1 X5, then G1 X9 to X1 at A20"); assert.deepEqual(r.bounds, [0, 0, 9, 20]);
-    // Render: the projection says rotary, the note says unrolled, no 3D path, depth colours kept.
+    // Without the 3D module the unrolled 2D preview and its note still work.
     const c3 = {getContext: () => ({fillRect(){}, beginPath(){}, moveTo(){}, lineTo(){}, stroke(){}}), toDataURL: () => 'data:image/png;base64,AAAA'};
     const rot = await render(vectric, c3, () => false, () => {});
     assert.equal(rot.projection.rotary, 'A'); assert.equal(rot.path3d, undefined);
     assert.match(rot.note, /^Vue déroulée \(axe A\) : X en mm à l’horizontale, A en degrés à la verticale\. Tracé indicatif — G1\/G2\/G3 cyan au-dessus de Z0, du violet/);
-    assert.match(rot.note, /Départ supposé A0\. Rayon du brut inconnu : pas de vue 3D ni d’enroulement\./);
+    assert.match(rot.note, /Départ supposé A0\./); assert.doesNotMatch(rot.note, /pas de vue 3D/);
     const {localize} = require('./touch/library-preview.js');
-    for (const [lang, head, tail] of [['en', /^Unrolled view \(axis A\): X in mm across, A in degrees up\. Indicative drawing — G1\/G2\/G3 cyan/, /Start assumed at A0\. Stock radius unknown: no 3D view and no wrapping\./],
-      ['es', /^Vista desarrollada \(eje A\): X en mm en horizontal, A en grados en vertical\. Trazado indicativo — G1\/G2\/G3 cian/, /Radio del bruto desconocido: sin vista 3D ni enrollado\./]]) {
+    for (const [lang, head, tail] of [['en', /^Unrolled view \(axis A\): X in mm across, A in degrees up\. Indicative drawing — G1\/G2\/G3 cyan/, /Start assumed at A0\./],
+      ['es', /^Vista desarrollada \(eje A\): X en mm en horizontal, A en grados en vertical\. Trazado indicativo — G1\/G2\/G3 cian/, /Inicio supuesto en A0\./]]) {
       assert.match(localize(rot.note, lang), head, lang); assert.match(localize(rot.note, lang), tail, lang); assert.doesNotMatch(localize(rot.note, lang), /Vue|Départ/, lang);
     }
     assert.equal(localize('Ligne 3 : Y ou arc G2/G3 avec l’axe A : la vue déroulée ne les montre pas', 'en'), 'Line 3: Y or G2/G3 arc with axis A: the unrolled view does not show them');

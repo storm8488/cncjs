@@ -28,6 +28,7 @@
 ['Origine actuelle : ','Current origin: ','Origen actual: '],
 ['Aucun programme chargé : rien à placer.','No program loaded: nothing to place.','Ningún programa cargado: nada que colocar.'],
 ['Aperçu sans parcours 3D : régénérez-le dans Fichiers.','Preview without a 3D toolpath: regenerate it in Files.','Vista previa sin trayectoria 3D: regenérela en Archivos.'],
+['Placement machine indisponible pour l’axe A. Consultez la vue déroulée dans Fichiers.','Machine placement is unavailable for axis A. See the unrolled view in Files.','La colocación en la máquina no está disponible para el eje A. Consulte la vista desarrollada en Archivos.'],
 ['. Le contrôle de course reste au chargement et au démarrage.','. The travel check still runs at loading and at start.','. La comprobación de recorrido se sigue haciendo al cargar y al iniciar.'],
 ['Travail en cours : aperçu d’origine suspendu.','Job running: origin preview suspended.','Trabajo en curso: vista previa del origen suspendida.'],
 ['Travail en pause : aperçu d’origine suspendu.','Job paused: origin preview suspended.','Trabajo en pausa: vista previa del origen suspendida.'],

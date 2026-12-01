@@ -2,7 +2,7 @@
 (function (root) {
   'use strict';
   var source = typeof document !== 'undefined' && document.currentScript && document.currentScript.src;
-  var workerURL = source ? source.split(/[?#]/)[0].replace(/[^/]*$/, 'library-preview-worker.js?v=v3a') : 'library-preview-worker.js?v=v3a';
+  var workerURL = source ? source.split(/[?#]/)[0].replace(/[^/]*$/, 'library-preview-worker.js?v=v3b') : 'library-preview-worker.js?v=v3b';
   var generation = 0;
   // Progress lines shown while a file is prepared (cncI18n in the page; unchanged in Node tests).
   function tr(s) { var i = root.cncI18n; return i && typeof i.t === 'function' ? i.t(s) : s; }
@@ -420,11 +420,12 @@
           trail: result.trail, lines: result.lines };
         // rotary: an unrolled view, bounds[1] and bounds[3] (and the trail's second value) are A in degrees.
         if (result.rotary) value.projection.rotary = 'A';
-        // The 3D views place the tool in G54 (toolpath-3d.js): none for another work offset.
+        // Cartesian 3D views place the tool in G54. Unrolled views show the
+        // program in its own work offset and omit the reported tool position.
         var frameG54 = !result.wcs || result.wcs === 'G54', notes = Array.isArray(result.notes) ? result.notes.slice() : [];
         if (!frameG54) notes.unshift('Tracé en coordonnées de travail ' + result.wcs + ', le repère choisi par le programme.');
-        if (path3d && !frameG54) { path3d = null; notes.push('Vues 3D non produites hors du repère G54.'); }
-        if (result.rotary) { path3d = null; notes.unshift('Départ supposé A0. Rayon du brut inconnu : pas de vue 3D ni d’enroulement.'); }
+        if (path3d && !frameG54 && !result.rotary) { path3d = null; notes.push('Vues 3D non produites hors du repère G54.'); }
+        if (result.rotary) notes.unshift('Départ supposé A0.');
         // Depth (version 2 of the preview): Z extent, the Z of each trail sample and the
         // simplified 3D path. Older readers ignore these fields.
         if (Array.isArray(result.zBounds)) value.zBounds = result.zBounds;
@@ -497,7 +498,7 @@
         scan(text, null, stopped, function (p) { report(tr('Analyse locale du parcours : ') + Math.floor(p * 100) + ' %'); }).then(function (value) {
           if (!check()) return;
           result = value; output.setup(result);
-          var data = new Float64Array(2048 * STRIDE), used = 0, T3 = toolpath3d(), builder = T3 ? T3.createBuilder({ bounds: pathBounds(result) }) : null;
+          var data = new Float64Array(2048 * STRIDE), used = 0, T3 = toolpath3d(), builder = T3 ? T3.createBuilder({ bounds: pathBounds(result), rotary: result.rotary, wcs: result.wcs }) : null;
           function flush() {
             if (!used) return;
             queue.push({ data: data.subarray(0, used), offset: 0 });
@@ -624,6 +625,7 @@
     [/Tracé indicatif — G1\/G2\/G3 bleu, G0 gris\./g, 'Indicative drawing — G1/G2/G3 blue, G0 grey.', 'Trazado indicativo — G1/G2/G3 azul, G0 gris.'],
     [/Départ supposé A0\. Rayon du brut inconnu : pas de vue 3D ni d’enroulement\./g,
       'Start assumed at A0. Stock radius unknown: no 3D view and no wrapping.', 'Inicio supuesto en A0. Radio del bruto desconocido: sin vista 3D ni enrollado.'],
+    [/Départ supposé A0\./g, 'Start assumed at A0.', 'Inicio supuesto en A0.'],
     [/Vues 3D non produites hors du repère G54\./g, '3D views not produced outside the G54 offset.', 'Vistas 3D no generadas fuera del sistema G54.'],
     [/Calcul local de secours : réactivité à vérifier sur cet appareil\./g, 'Local fallback computation: check responsiveness on this device.', 'Cálculo local de respaldo: compruebe la fluidez en este dispositivo.'],
     [/Encodage PNG synchrone de secours\./g, 'Fallback synchronous PNG encoding.', 'Codificación PNG síncrona de respaldo.'],
